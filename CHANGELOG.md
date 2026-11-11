@@ -4,6 +4,9 @@
 
 ### Added
 
+- Optional Herdr preinstallation: `agent-vm setup --preinstall=default,herdr`,
+  or select it in the setup wizard. Run its terminal workspace manager with
+  `agent-vm run --tty herdr`.
 - `agent-vm doctor` lists the entries of `~/.agent-vm/volumes` for the
   project, says which the VM does not have yet and which it still has without
   an entry, and why a line is skipped.
