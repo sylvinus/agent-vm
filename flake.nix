@@ -48,7 +48,7 @@
           # and nix prints the new one. release.sh refuses a release when
           # this checksum of `cat go.mod go.sum` is not the current one:
           # update it with the hash.
-          # go.mod+go.sum: d2f7908dea2c14beea6faa181d7a4cf4c709f35b94f0cc30392d4d2044f645ba
+          # go.mod+go.sum: 136c64bcbb600ef1b207f7375b5f6017690b8888d7f20b0b10574552382733cf
           vendorHash = "sha256-zfAasYQEKqcrGi4OI3UKJyq3VoUCmNE5lU4JKPtJDmc=";
 
           subPackages = [ "cmd/agent-vm" ];
