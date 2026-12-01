@@ -63,6 +63,10 @@ func Build(s Shares) ([]vm.Mount, []FileMount) {
 	idx := 0
 	for _, e := range s.Entries {
 		dst := e.Dst
+		if strings.HasPrefix(dst, "~") {
+			w("Warning: Mount entry '%s' (from ~/.agent-vm/volumes): the VM's home is not known, skipping.", e.Line)
+			continue
+		}
 		if dst != "" && !strings.HasPrefix(dst, "/") {
 			p, ok := ProjectMountpoint(s.Dir, dst, e.Src, s.Warn)
 			if !ok {
@@ -77,6 +81,16 @@ func Build(s Shares) ([]vm.Mount, []FileMount) {
 			}
 			dir := paths.Host(filepath.Join(s.StateDir, "file-mounts", s.VM, strconv.Itoa(idx)))
 			staged := dir + "/" + filepath.Base(e.Src)
+			// The folder is shared whole: a file staged at this index before,
+			// since removed from the volumes, goes. The folder itself stays,
+			// the share of a running VM being on it.
+			if old, err := os.ReadDir(dir); err == nil {
+				for _, o := range old {
+					if o.Name() != filepath.Base(e.Src) {
+						os.RemoveAll(filepath.Join(dir, o.Name()))
+					}
+				}
+			}
 			if !Stage(e.Src, staged, s.Warn) {
 				w("Warning: Failed to stage '%s', skipping.", e.Src)
 				os.RemoveAll(dir)

@@ -14,17 +14,28 @@ import (
 func TestNetworkConfined(t *testing.T) {
 	yes := true
 	for name, tc := range map[string]struct {
+		vmType   limatype.VMType
 		networks []limatype.Network
 		open     bool
 	}{
-		"none":         {nil, false},
-		"shared":       {[]limatype.Network{{Lima: "user-v2"}}, true},
-		"socket":       {[]limatype.Network{{Socket: "/tmp/vmnet.sock"}}, true},
-		"vzNAT":        {[]limatype.Network{{VZNAT: &yes}}, true},
-		"interface":    {[]limatype.Network{{Interface: "lima0"}}, true},
-		"second entry": {[]limatype.Network{{Lima: "a"}, {Lima: "b"}}, true},
+		"none":         {limatype.QEMU, nil, false},
+		"vz":           {limatype.VZ, nil, false},
+		"shared":       {limatype.QEMU, []limatype.Network{{Lima: "user-v2"}}, true},
+		"socket":       {limatype.QEMU, []limatype.Network{{Socket: "/tmp/vmnet.sock"}}, true},
+		"vzNAT":        {limatype.VZ, []limatype.Network{{VZNAT: &yes}}, true},
+		"interface":    {limatype.QEMU, []limatype.Network{{Interface: "lima0"}}, true},
+		"second entry": {limatype.QEMU, []limatype.Network{{Lima: "a"}, {Lima: "b"}}, true},
+		// No netstack of agent-vm's: their own network.
+		"wsl2":     {limatype.WSL2, nil, true},
+		"hcs":      {limatype.HCS, nil, true},
+		"external": {"krunkit", nil, true},
+		"unknown":  {"", nil, true},
 	} {
-		err := NetworkConfined(&limatype.LimaYAML{Networks: tc.networks})
+		cfg := &limatype.LimaYAML{Networks: tc.networks}
+		if tc.vmType != "" {
+			cfg.VMType = &tc.vmType
+		}
+		err := NetworkConfined(cfg)
 		if tc.open != errors.Is(err, ErrNetworkOpen) {
 			t.Errorf("%s: %v", name, err)
 		}

@@ -1,6 +1,7 @@
 package limaembed
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"errors"
@@ -73,11 +74,27 @@ func writeIfChanged(dst string, want []byte) error {
 	if have, err := os.ReadFile(dst); err == nil && sha256.Sum256(have) == sha256.Sum256(want) {
 		return nil
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, want, 0o600); err != nil {
+	// A name of its own: two first starts after an upgrade write at once, and
+	// one must not rename the other's half-written file.
+	f, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	_, werr := f.Write(want)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	if err := os.Rename(f.Name(), dst); err != nil {
+		os.Remove(f.Name())
+		// Windows refuses to replace a file another run has open: done if
+		// that run put the same content there.
+		if have, rerr := os.ReadFile(dst); rerr == nil && bytes.Equal(have, want) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // guestArch is this host's architecture as Lima names guest agents.

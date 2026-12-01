@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,8 +16,10 @@ import (
 
 // Entry is a usable line of ~/.agent-vm/volumes.
 type Entry struct {
-	Src  string // ~ expanded, existing
-	Dst  string // absolute and normalized, relative as written, or "" for Src's own path
+	Src string // ~ expanded, normalized, existing
+	// Dst is absolute and normalized, relative as written, ~ or ~/... as
+	// written when the VM's home is not known, or "" for Src's own path.
+	Dst  string
 	Mode string // "ro" or "rw"
 	Line string // source:destination:mode, for messages
 }
@@ -24,7 +27,11 @@ type Entry struct {
 // Entries are the entries of the volumes file for the project dir:
 // source[:destination][:ro|rw[:project]], ro by default. One that cannot be
 // used is skipped, with a warning on warn. Nothing is created here.
-func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
+//
+// A destination of ~ or ~/... is in guestHome, the VM user's home. With
+// guestHome "" (no VM yet), it is kept as written: only for callers that
+// read the sources.
+func Entries(file, dir, home, guestHome string, refs []Ref, warn io.Writer) []Entry {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return nil
@@ -88,6 +95,12 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 		if strings.HasPrefix(src, "~") {
 			src = home + src[1:]
 		}
+		// As Lima cleans it (filepath.Clean), so that it reads the same path
+		// and the checks below are on it: ~/data/ and ~/x/../data are ~/data.
+		if paths.IsAbs(src) {
+			r := paths.Root(src)
+			src = paths.Join(r, src[len(r):])
+		}
 		if strings.ContainsAny(src, "\"\\\n|") || strings.ContainsAny(dst, "\"\\\n|") {
 			w("Mount entry '%s' (from ~/.agent-vm/volumes) contains invalid characters (quote/backslash/newline/pipe), skipping.", raw)
 			continue
@@ -110,6 +123,16 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 			w("Mount path '%s' (from ~/.agent-vm/volumes) %s, skipping.", src, why)
 			continue
 		}
+		// ~ is the VM's home: read as relative, it would be a folder named
+		// ~ in the project.
+		tilde := dst == "~" || strings.HasPrefix(dst, "~/")
+		if !tilde && strings.HasPrefix(dst, "~") {
+			w("Mount entry '%s' (from ~/.agent-vm/volumes) has a destination starting with ~ but not ~/ (the VM's home), skipping.", raw)
+			continue
+		}
+		if tilde && guestHome != "" {
+			dst, tilde = guestHome+dst[1:], false
+		}
 		// Where the VM sees it. At the project or above it, it would hide
 		// the project; at another entry's place, Lima would merge the two
 		// into one share, with the second one's mode.
@@ -117,16 +140,25 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 		if mp == "" {
 			mp = paths.Guest(src)
 		}
-		if !strings.HasPrefix(mp, "/") {
-			mp = guestDir + "/" + mp
-		}
-		mp = paths.Join("/", mp)
-		if strings.HasPrefix(dst, "/") {
-			dst = mp
-		}
-		if strings.HasPrefix(strings.TrimSuffix(projMP, "/")+"/", strings.TrimSuffix(mp, "/")+"/") {
-			w("Mount entry '%s' (from ~/.agent-vm/volumes) would be mounted at %s, which covers the project, skipping.", entry, mp)
-			continue
+		if tilde {
+			mp = "~" + paths.Join("/", mp[1:])
+		} else {
+			if !strings.HasPrefix(mp, "/") {
+				mp = guestDir + "/" + mp
+			}
+			mp = paths.Join("/", mp)
+			if strings.HasPrefix(dst, "/") {
+				dst = mp
+			}
+			if strings.HasPrefix(strings.TrimSuffix(projMP, "/")+"/", strings.TrimSuffix(mp, "/")+"/") {
+				w("Mount entry '%s' (from ~/.agent-vm/volumes) would be mounted at %s, which covers the project, skipping.", entry, mp)
+				continue
+			}
+			// Lima refuses these (limayaml.Validate), and with them the VM.
+			if slices.Contains(reservedMountPoints, mp) || guestHome != "" && mp == paths.Join("/", guestHome) {
+				w("Mount entry '%s' (from ~/.agent-vm/volumes) would be mounted at %s, a system folder or the VM's home, skipping.", entry, mp)
+				continue
+			}
 		}
 		if seen[mp] {
 			w("Mount entry '%s' (from ~/.agent-vm/volumes) would be mounted at %s, as an entry before it, skipping.", entry, mp)
@@ -137,6 +169,9 @@ func Entries(file, dir, home string, refs []Ref, warn io.Writer) []Entry {
 	}
 	return out
 }
+
+// reservedMountPoints are the system folders Lima refuses as mount points.
+var reservedMountPoints = []string{"/", "/bin", "/dev", "/etc", "/home", "/opt", "/sbin", "/tmp", "/usr", "/var"}
 
 // driveColon stands for a drive's colon (C:/) while a line is cut at its
 // other colons: control characters are refused before.

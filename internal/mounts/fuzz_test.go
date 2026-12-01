@@ -29,6 +29,7 @@ func FuzzEntries(f *testing.F) {
 		"ROOT/data/a:/mnt/x:ro:[\n",
 		"# c\n  ROOT/data/b  \r\n",
 		"ROOT:/mnt/r:ro\n",
+		"ROOT/data/a:~/x:rw\nROOT/data/b:~\nROOT/data/b:~u/y\n",
 	} {
 		f.Add(s)
 	}
@@ -41,7 +42,7 @@ func FuzzEntries(f *testing.F) {
 		}
 		refs := Refs(s.home, filepath.Join(s.root, "self"), s.state, filepath.Join(s.state, "lima"))
 		seen := map[string]bool{}
-		for _, e := range Entries(file, s.proj, s.home, refs, io.Discard) {
+		for _, e := range Entries(file, s.proj, s.home, "/home/me.guest", refs, io.Discard) {
 			if _, err := os.Stat(e.Src); err != nil {
 				t.Fatalf("%q: source %q does not exist", content, e.Src)
 			}

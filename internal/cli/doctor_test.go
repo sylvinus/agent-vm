@@ -15,6 +15,54 @@ import (
 	"github.com/sylvinus/agent-vm/internal/vmname"
 )
 
+// The volumes of the project's VM: which it has, which wait for its next
+// start, which it keeps without an entry, and the lines skipped.
+func TestDoctorVolumes(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	vol := paths.Host(filepath.Join(t.TempDir(), "vol"))
+	os.MkdirAll(vol, 0o755)
+	file := paths.Host(filepath.Join(t.TempDir(), "f.txt"))
+	os.WriteFile(file, []byte("x"), 0o644)
+	out := func() string { se.run("doctor"); return se.stdout.String() }
+	has := func(o string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(o, w) {
+				t.Errorf("missing %q in:\n%s", w, o)
+			}
+		}
+	}
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"), 0o644)
+	has(out(), "  -     volume: "+vol+" at ~/vol (rw), from the VM's first start")
+	se.run("run", "true")
+	has(out(), "  ok    volume: "+vol+" at /home/me.guest/vol (rw)")
+
+	// Edited while it runs: what it lacks, what it keeps, and a line skipped.
+	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/.f\n"+vol+":~/other\n/missing:/x\n"), 0o644)
+	has(out(),
+		"  warn  volume: "+file+" at /home/me.guest/.f (ro): not in the VM yet",
+		"  warn  volume: "+vol+" at /home/me.guest/other (ro): not in the VM yet",
+		"  warn  volume: "+vol+" at /home/me.guest/vol: in the VM, no longer in ~/.agent-vm/volumes",
+		"  warn  volumes: Mount path '/missing' (from ~/.agent-vm/volumes) does not exist, skipping.",
+		"        It is mounted when the VM next starts: 'agent-vm stop', then run again.")
+	if strings.Contains(se.fake.CallLog(), "edit") {
+		t.Errorf("doctor changed the VM:\n%s", se.fake.CallLog())
+	}
+	if _, err := os.Stat(filepath.Join(string(se.state), "file-mounts")); err == nil {
+		t.Error("doctor staged a file")
+	}
+
+	// Restarted: all in, nothing left over.
+	se.fake.VMs[vmname.Name(se.proj)].Status = vm.Stopped
+	se.run("run", "true")
+	o := out()
+	has(o, "  ok    volume: "+file+" at /home/me.guest/.f (ro)", "  ok    volume: "+vol+" at /home/me.guest/other (ro)")
+	if strings.Contains(o, "no longer in") || strings.Contains(o, "file-mounts") {
+		t.Errorf("after the restart:\n%s", o)
+	}
+}
+
 func TestDoctor(t *testing.T) {
 	se := newStartEnv(t)
 	if code := se.run("doctor"); code != 1 || !strings.Contains(se.stdout.String(), "  FAIL  no base template yet") ||

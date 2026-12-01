@@ -28,7 +28,8 @@
 #   5. GitHub release: the CHANGELOG section as notes, plus
 #      agent-vm-X.Y.Z-<os>-<arch>.tar.gz for each platform and their
 #      SHA256SUMS. Each tarball holds that platform's binary, agent-vm, built
-#      here from the tag, agent-vm.sh, and LICENSE, NOTICE and
+#      here from the tag, agent-vm.sh, README.md, CHANGELOG.md,
+#      runtime.example.sh, and LICENSE, NOTICE and
 #      THIRD_PARTY_LICENSES: the curl installer takes the one of the
 #      machine, unpacks it and runs `agent-vm.sh install`. The Linux builds
 #      also come as agent-vm_X.Y.Z_<arch>.deb and agent-vm-X.Y.Z-1.<arch>.rpm

@@ -31,15 +31,17 @@ func (e *app) refs() []mounts.Ref {
 }
 
 // entries are the usable entries of ~/.agent-vm/volumes for the project
-// dir, their warnings on warn.
-func (e *app) entries(dir string, warn io.Writer) []mounts.Entry {
-	return mounts.Entries(e.state.Path("volumes"), dir, paths.Home(), e.refs(), warn)
+// dir, their warnings on warn. guestHome is the VM's home (see
+// mounts.Entries).
+func (e *app) entries(dir, guestHome string, warn io.Writer) []mounts.Entry {
+	return mounts.Entries(e.state.Path("volumes"), dir, paths.Home(), guestHome, e.refs(), warn)
 }
 
 // scan is the git scan of the project dir's writable shares (see
-// gitguard.Scan), the volumes read quietly.
+// gitguard.Scan), the volumes read quietly. Run before the VM may exist: its
+// home is not needed for the sources.
 func (e *app) scan(ctx context.Context, dir string) *gitguard.Result {
-	shares := gitguard.Shares(dir, mounts.RWDirs(e.entries(dir, io.Discard)))
+	shares := gitguard.Shares(dir, mounts.RWDirs(e.entries(dir, "", io.Discard)))
 	return gitguard.Scan(ctx, shares, paths.Home())
 }
 

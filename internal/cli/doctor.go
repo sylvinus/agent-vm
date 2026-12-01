@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/sylvinus/agent-vm/internal/host"
 	"github.com/sylvinus/agent-vm/internal/mounts"
 	"github.com/sylvinus/agent-vm/internal/netguard"
+	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/runscript"
 	"github.com/sylvinus/agent-vm/internal/state"
 	"github.com/sylvinus/agent-vm/internal/version"
@@ -267,6 +269,88 @@ func unique(s []string) []string {
 	return out
 }
 
+// volumes lists the entries of ~/.agent-vm/volumes for the project dir, with
+// why one is skipped, and against its VM inst (nil before the first start):
+// those the VM does not have yet, and those it has without an entry now.
+// Read-only: nothing is staged.
+func (d *doctor) volumes(dir string, inst *vm.Instance) {
+	e := d.e
+	if _, err := os.Stat(e.state.Path("volumes")); err != nil {
+		return
+	}
+	home := ""
+	if inst != nil {
+		home = inst.Home
+	}
+	var warn bytes.Buffer
+	entries := e.entries(dir, home, &warn)
+	for _, l := range strings.Split(strings.TrimSuffix(warn.String(), "\n"), "\n") {
+		if l != "" {
+			d.line("warn", "volumes: "+strings.TrimPrefix(l, "Warning: "))
+		}
+	}
+	name := vmname.Name(dir)
+	// Where Build stages single files, and how applyShares recorded them.
+	staging := paths.Host(filepath.Join(string(e.state), "file-mounts", name)) + "/"
+	bound := map[string]bool{}
+	for _, l := range strings.Split(e.state.ReadMarker(state.FileMountsOf, name), "\n") {
+		if f := strings.SplitN(l, "|", 4); len(f) == 4 {
+			bound[f[0]+"|"+f[3]] = true
+		}
+	}
+	shared := map[string]bool{}
+	if inst != nil {
+		for _, m := range inst.Mounts {
+			shared[m.Location+"|"+m.MountPoint] = true
+		}
+	}
+	wanted := map[string]bool{}
+	for _, en := range entries {
+		at := en.Dst
+		switch {
+		case at == "":
+			at = paths.Guest(en.Src)
+		case !strings.HasPrefix(at, "/") && !strings.HasPrefix(at, "~"):
+			at = paths.Guest(paths.Join(dir, at))
+		}
+		key := en.Src + "|" + at
+		wanted[key] = true
+		have := shared[key]
+		if isFile(en.Src) {
+			have = bound[key]
+		}
+		msg := fmt.Sprintf("volume: %s at %s (%s)", en.Src, at, en.Mode)
+		switch {
+		case inst == nil:
+			d.line("info", msg+", from the VM's first start")
+		case have:
+			d.line("ok", msg)
+		default:
+			d.line("warn", msg+": not in the VM yet", "It is mounted when the VM next starts: 'agent-vm stop', then run again.")
+		}
+	}
+	if inst == nil {
+		return
+	}
+	var gone []string
+	for _, m := range inst.Mounts {
+		if m.Location != dir && !strings.HasPrefix(m.Location+"/", staging) && !wanted[m.Location+"|"+m.MountPoint] {
+			gone = append(gone, m.Location+"|"+m.MountPoint)
+		}
+	}
+	for k := range bound {
+		if !wanted[k] {
+			gone = append(gone, k)
+		}
+	}
+	slices.Sort(gone)
+	for _, k := range gone {
+		src, at, _ := strings.Cut(k, "|")
+		d.line("warn", fmt.Sprintf("volume: %s at %s: in the VM, no longer in ~/.agent-vm/volumes", src, at),
+			"It goes when the VM next starts: 'agent-vm stop', then run again.")
+	}
+}
+
 // directory checks the project dir: its path, its VM and what protects it,
 // the hooks and config git runs from its shares, its runtime and env files.
 func (d *doctor) directory(ctx context.Context, dir string, protects bool, getVM func(string) (*vm.Instance, error)) {
@@ -321,6 +405,9 @@ func (d *doctor) directory(ctx context.Context, dir string, protects bool, getVM
 		default:
 			d.line("warn", "its shares leave .git writable", "The next start (after 'agent-vm stop' if it runs) fixes that.")
 		}
+	}
+	if err == nil && (inst == nil || inst.ConfigErr == nil) {
+		d.volumes(dir, inst)
 	}
 	for _, h := range scan.Hooks {
 		rel, inRepo, _ := strings.Cut(h, "\t")

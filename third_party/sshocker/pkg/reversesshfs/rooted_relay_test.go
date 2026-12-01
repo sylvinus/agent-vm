@@ -118,6 +118,38 @@ func TestRootedTokenDroppedByCreate(t *testing.T) {
 	}
 }
 
+// A creation that fails created nothing: the relayed removal that follows still must not touch
+// what the host put at the path again.
+func TestRootedTokenKeptByFailedCreate(t *testing.T) {
+	c, root, h := setupRootedHandlers(t, false)
+	p := func(s string) string { return filepath.Join(root, s) }
+	for name, create := range map[string]func(string) error{
+		"mkdir":   func(s string) error { return c.Mkdir(s) },
+		"symlink": func(s string) error { return c.Symlink("x", s) },
+		"link":    func(s string) error { return c.Link(p("src/main.go"), s) },
+		"rename":  func(s string) error { return c.Rename(p("src/main.go"), s) },
+		"open":    func(s string) error { _, err := c.OpenFile(s, os.O_WRONLY|os.O_CREATE|os.O_EXCL); return err },
+	} {
+		target := p("again-" + name)
+		// The host deletes it, then creates it again before the guest's relayed removal.
+		if !h.expectRemove(target) {
+			t.Fatal(name, "not expected")
+		}
+		if err := os.WriteFile(target, []byte("host"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := create(target); err == nil {
+			t.Fatalf("%s: created over the host's file", name)
+		}
+		if err := c.Remove(target); err != nil {
+			t.Fatal(name, err)
+		}
+		if b, err := os.ReadFile(target); err != nil || string(b) != "host" {
+			t.Errorf("%s: the relayed removal removed the host's new file: %q %v", name, b, err)
+		}
+	}
+}
+
 // A host rm -rf of many files must not stall the server.
 func TestExpectRemoveMany(t *testing.T) {
 	_, root, h := setupRootedHandlers(t, false)

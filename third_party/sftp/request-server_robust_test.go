@@ -162,6 +162,35 @@ func TestRequestServerMaxHandles(t *testing.T) {
 	c.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
 }
 
+// A budget shared by two servers bounds their handles together, and gets back
+// those of a client that goes away without closing them.
+func TestRequestServerHandleBudget(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), nil, 0o644))
+	h := &osHandlers{dir: dir}
+	b := NewHandleBudget(2)
+	c1 := newRawClient(t, Handlers{h, h, h, h}, WithRSHandleBudget(b))
+	c2 := newRawClient(t, Handlers{h, h, h, h}, WithRSHandleBudget(b))
+
+	first := c1.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
+	c2.handle(sshFxpOpendir, "/")
+	c1.send(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
+	assert.Equal(t, uint32(sshFxFailure), c1.status(), "OPEN over the shared budget")
+	c2.send(sshFxpOpendir, "/")
+	assert.Equal(t, uint32(sshFxFailure), c2.status(), "OPENDIR over the shared budget")
+	// A failed open gives back what it took.
+	c1.send(sshFxpClose, first)
+	require.Equal(t, uint32(sshFxOk), c1.status())
+	c2.send(sshFxpOpen, "/missing", uint32(sshFxfRead), uint32(0))
+	assert.Equal(t, uint32(sshFxNoSuchFile), c2.status())
+	c2.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
+
+	// c2 holds both and goes away: its server closes them.
+	c2.c.Close()
+	require.Eventually(t, func() bool { return b.n.Load() == 0 }, 5*time.Second, 10*time.Millisecond)
+	c1.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
+}
+
 // A panic in a handler fails its request, the server keeps serving.
 func TestRequestServerHandlerPanic(t *testing.T) {
 	h := &osHandlers{dir: t.TempDir()}

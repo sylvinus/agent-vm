@@ -42,6 +42,10 @@ type rootedHandlers struct {
 // maxHandles bounds the files and directories a client keeps open.
 const maxHandles = 4096
 
+// handleBudget bounds them for every server of this process together: each share has a server
+// of its own, and they all hold file descriptors of one process.
+var handleBudget = sftp.NewHandleBudget(2 * maxHandles)
+
 func newRootedServer(rwc io.ReadWriteCloser, localPath string, readonly bool, readonlyNames []string) (*sftp.RequestServer, *rootedHandlers, error) {
 	root, err := os.OpenRoot(localPath)
 	if err != nil {
@@ -70,7 +74,7 @@ func newRootedServer(rwc io.ReadWriteCloser, localPath string, readonly bool, re
 	// and the FSTAT or FSETSTAT sent after it, can run in either order.
 	srv := sftp.NewRequestServer(rwc, handlers, sftp.WithStartDirectory(startDirectory(h.rootPath)), sftp.WithRSSequential(),
 		// Each handle holds a file descriptor of this process, which may be the one running the VM.
-		sftp.WithRSMaxHandles(maxHandles),
+		sftp.WithRSMaxHandles(maxHandles), sftp.WithRSHandleBudget(handleBudget),
 		// sshfs reads up to 64 KiB (max_read), and takes a shorter answer for the end of the file.
 		sftp.WithRSMaxTxPacket(64*1024))
 	return srv, h, nil
@@ -208,11 +212,12 @@ func (f writableFile) WriteAt(b []byte, off int64) (int, error) {
 }
 
 func (h *rootedHandlers) openWritable(r *sftp.Request) (writableFile, error) {
+	created := func(err error) error { return err }
 	if r.Pflags().Creat {
-		h.creating(r.Filepath)
+		created = h.creating(r.Filepath)
 	}
 	f, err := h.openFile(r)
-	if err != nil {
+	if err := created(err); err != nil {
 		return writableFile{}, err
 	}
 	return writableFile{File: f, appends: r.Pflags().Append}, nil
@@ -244,11 +249,17 @@ const permMask = 0o777
 // For Open, pkg/sftp puts the open flags in r.Flags and drops the attribute flags,
 // so r.AttrFlags and r.Attributes must not be used: SSH_FXF_APPEND reads as permissions.
 // Permissions alone are the only 4-byte attributes, which is what sshfs always sends.
+// Other attributes cannot be read without their flags: the mode the client asked for is not
+// known, so it is 0600 rather than a default that may be wider. None at all: false, the
+// default, as OpenSSH's sftp-server does.
 func openMode(r *sftp.Request) (uint32, bool) {
-	if len(r.Attrs) != 4 {
+	switch len(r.Attrs) {
+	case 0:
 		return 0, false
+	case 4:
+		return binary.BigEndian.Uint32(r.Attrs) & permMask, true
 	}
-	return binary.BigEndian.Uint32(r.Attrs) & permMask, true
+	return 0o600, true
 }
 
 // Filecmd implements sftp.FileCmder.
@@ -270,8 +281,7 @@ func (h *rootedHandlers) Filecmd(r *sftp.Request) error {
 	case "Rename":
 		return h.renaming(r, true)
 	case "Link":
-		h.creating(r.Target)
-		return h.link(r)
+		return h.creating(r.Target)(h.link(r))
 	case "Remove", "Rmdir":
 		// The guest agent removes a path deleted on the host, so that the guest emits IN_DELETE.
 		// The path may have been created again on the host since, so it must not be removed.
@@ -281,11 +291,9 @@ func (h *rootedHandlers) Filecmd(r *sftp.Request) error {
 		h.removing(r.Filepath)
 		return h.removalFailed(r.Filepath, h.remove(r))
 	case "Mkdir":
-		h.creating(r.Filepath)
-		return h.mkdir(r)
+		return h.creating(r.Filepath)(h.mkdir(r))
 	case "Symlink":
-		h.creating(r.Target)
-		return h.symlink(r)
+		return h.creating(r.Target)(h.symlink(r))
 	}
 	return sftp.ErrSSHFxOpUnsupported
 }
@@ -297,8 +305,8 @@ func (h *rootedHandlers) PosixRename(r *sftp.Request) error {
 
 func (h *rootedHandlers) renaming(r *sftp.Request, noReplace bool) error {
 	h.removing(r.Filepath)
-	h.creating(r.Target)
-	return h.removalFailed(r.Filepath, h.rename(r, noReplace))
+	created := h.creating(r.Target)
+	return h.removalFailed(r.Filepath, created(h.rename(r, noReplace)))
 }
 
 // isOpenAt reports whether f is the file at p, a request path, without following a symlink at p.

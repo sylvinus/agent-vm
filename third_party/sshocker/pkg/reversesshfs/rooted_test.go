@@ -457,6 +457,19 @@ func TestRootedOpenMode(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(root, "src", "run.sh")); err != nil || fi.Mode().Perm() != 0o755 {
 		t.Fatalf("%v, %v", fi, err)
 	}
+
+	// Attributes besides the permissions, which cannot be read here: owner only.
+	r = sftp.NewRequest("Put", filepath.Join(root, "src", "key"))
+	r.Flags = write | creat
+	r.Attrs = []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0o1, 0o244} // size 0, then 0o644
+	f, err = h.openFile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if fi, err := os.Stat(filepath.Join(root, "src", "key")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("other attributes: %v, %v", fi, err)
+	}
 }
 
 func TestRootedDeniesProtectedWrites(t *testing.T) {

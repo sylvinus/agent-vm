@@ -12,7 +12,8 @@
 #                     or $XDG_DATA_HOME/agent-vm)
 #
 # A release is the tarball of this machine's OS and architecture published on
-# GitHub, checked against its SHA256SUMS. Running this again replaces it with
+# GitHub, checked against its SHA256SUMS, itself against its signature when
+# MINISIGN_PUBKEY is set and minisign installed. Running this again replaces it with
 # the latest release. A clone is updated with `git pull`, or by running this
 # again with --git; agent-vm.sh builds it (Go needed, and on macOS the Xcode
 # command line tools).
@@ -26,6 +27,12 @@
 set -eu
 
 REPO="sylvinus/agent-vm"
+
+# The public key of the minisign key release.sh signs SHA256SUMS with
+# (AGENT_VM_MINISIGN_KEY). Set, and with minisign installed here, the sums
+# must verify against SHA256SUMS.minisig: release assets changed on GitHub
+# after the release are refused. Empty: not checked.
+MINISIGN_PUBKEY=""
 
 say() { printf 'agent-vm: %s\n' "$*"; }
 die() { printf 'agent-vm: error: %s\n' "$*" >&2; exit 1; }
@@ -66,6 +73,19 @@ platform() {
   echo "$os-$arch"
 }
 
+verify_sums() {  # <release base URL>
+  [ -n "$MINISIGN_PUBKEY" ] || return 0
+  if ! command -v minisign >/dev/null 2>&1; then
+    say "minisign is not installed: the download is checked against SHA256SUMS, not against its signature"
+    return 0
+  fi
+  fetch "$1/SHA256SUMS.minisig" "$TMP/SHA256SUMS.minisig" \
+    || die "could not download $1/SHA256SUMS.minisig: this release is not signed"
+  minisign -Vq -P "$MINISIGN_PUBKEY" -m "$TMP/SHA256SUMS" -x "$TMP/SHA256SUMS.minisig" >/dev/null 2>&1 \
+    || die "SHA256SUMS does not verify against its signature: not installing"
+  say "SHA256SUMS: signature verified"
+}
+
 cleanup() {
   [ -z "$TMP" ] || rm -rf "$TMP"
   [ -z "$LEFTOVER" ] || rm -rf "$LEFTOVER"
@@ -91,6 +111,7 @@ install_release() {
     base="https://github.com/$REPO/releases/latest/download"
   fi
   fetch "$base/SHA256SUMS" "$TMP/SHA256SUMS" || die "could not download $base/SHA256SUMS"
+  verify_sums "$base"
 
   # One line per asset: "<sha256>  agent-vm-X.Y.Z-<os>-<arch>.tar.gz", this
   # machine's taken. Releases before 0.3 have one, agent-vm-X.Y.Z.tar.gz.

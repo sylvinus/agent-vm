@@ -147,13 +147,23 @@ func (h *rootedHandlers) removalFailed(p string, err error) error {
 }
 
 // creating records that the server is about to create p, a request path: a removal of it that follows
-// is the guest's own, not a relayed one.
-func (h *rootedHandlers) creating(p string) {
+// is the guest's own, not a relayed one. The returned function takes the creation's error, and returns
+// it: a creation that failed created nothing, so the relayed removal is expected again, or it would
+// remove what the host put at p since.
+func (h *rootedHandlers) creating(p string) func(error) error {
 	rel, err := h.rel(p)
 	if err != nil {
-		return
+		return func(err error) error { return err }
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.relay.tokens.remove(rel, h.now())
+	had := h.relay.tokens.remove(rel, h.now())
+	h.mu.Unlock()
+	return func(err error) error {
+		if err != nil && had {
+			h.mu.Lock()
+			h.relay.tokens.add(rel, h.now())
+			h.mu.Unlock()
+		}
+		return err
+	}
 }

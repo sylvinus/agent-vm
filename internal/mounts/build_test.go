@@ -31,7 +31,7 @@ func TestBuildBash(t *testing.T) {
 			var warn bytes.Buffer
 			mounts, files := Build(Shares{
 				VM: "t-00000000", Dir: gs.proj, Writable: writable, Names: []string{".git", ".hg"},
-				Entries: Entries(filepath.Join(gs.state, "volumes"), gs.proj, gs.home, gs.refs(), &warn), StateDir: gs.state, Warn: &warn,
+				Entries: Entries(filepath.Join(gs.state, "volumes"), gs.proj, gs.home, "/home/me.guest", gs.refs(), &warn), StateDir: gs.state, Warn: &warn,
 			})
 			w := "true"
 			if !writable {

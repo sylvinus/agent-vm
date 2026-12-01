@@ -10,6 +10,7 @@ import (
 	rdebug "runtime/debug"
 	"strconv"
 	"sync"
+	"sync/atomic"
 )
 
 const defaultMaxTxPacket uint32 = 1 << 15
@@ -32,6 +33,7 @@ type RequestServer struct {
 	startDirectory string
 	maxTxPacket    uint32
 	maxHandles     int
+	budget         *HandleBudget
 
 	mu           sync.RWMutex
 	handleCount  int
@@ -82,6 +84,45 @@ func WithRSMaxTxPacket(size uint32) RequestServerOption {
 func WithRSMaxHandles(n int) RequestServerOption {
 	return func(rs *RequestServer) {
 		rs.maxHandles = n
+	}
+}
+
+// HandleBudget bounds the handles open in all the RequestServers given it with
+// WithRSHandleBudget: a process serving many clients keeps its file descriptors
+// within one limit, where WithRSMaxHandles bounds each server on its own.
+type HandleBudget struct {
+	max int64
+	n   atomic.Int64
+}
+
+// NewHandleBudget is a budget of max handles.
+func NewHandleBudget(max int) *HandleBudget {
+	return &HandleBudget{max: int64(max)}
+}
+
+// take reports false, taking nothing, when the budget is spent.
+func (b *HandleBudget) take() bool {
+	if b == nil {
+		return true
+	}
+	if b.n.Add(1) > b.max {
+		b.n.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (b *HandleBudget) give() {
+	if b != nil {
+		b.n.Add(-1)
+	}
+}
+
+// WithRSHandleBudget makes OPEN and OPENDIR fail once b's handles are all open,
+// in this server and the others sharing b.
+func WithRSHandleBudget(b *HandleBudget) RequestServerOption {
+	return func(rs *RequestServer) {
+		rs.budget = b
 	}
 }
 
@@ -169,6 +210,7 @@ func (rs *RequestServer) closeRequest(handle string) error {
 
 	if r, ok := rs.openRequests[handle]; ok {
 		delete(rs.openRequests, handle)
+		rs.budget.give()
 		return r.close()
 	}
 
@@ -248,6 +290,7 @@ func (rs *RequestServer) Serve() error {
 		req.transferError(err)
 
 		delete(rs.openRequests, handle)
+		rs.budget.give()
 		req.close()
 	}
 
@@ -314,7 +357,8 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
 			rpkt = statusFromError(pkt.ID, ErrSSHFxOpUnsupported)
 		}
 	case *sshFxpOpendirPacket:
-		if rs.handleLimitReached() {
+		// Every handle in openRequests took one from the budget: closeRequest gives it back.
+		if rs.handleLimitReached() || !rs.budget.take() {
 			rpkt = statusFromError(pkt.ID, errTooManyHandles)
 			break
 		}
@@ -326,7 +370,7 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
 			rs.closeRequest(handle)
 		}
 	case *sshFxpOpenPacket:
-		if rs.handleLimitReached() {
+		if rs.handleLimitReached() || !rs.budget.take() {
 			rpkt = statusFromError(pkt.ID, errTooManyHandles)
 			break
 		}

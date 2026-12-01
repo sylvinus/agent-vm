@@ -61,7 +61,7 @@ func TestWindowsVolumes(t *testing.T) {
 	}, "\n") + "\n"
 	os.WriteFile("vols", []byte(vols), 0o644)
 	var warn bytes.Buffer
-	es := Entries("vols", "C:/Users/me/proj", "C:/Users/me", nil, &warn)
+	es := Entries("vols", "C:/Users/me/proj", "C:/Users/me", "/home/me.guest", nil, &warn)
 	var got []string
 	for _, e := range es {
 		got = append(got, e.Src+">"+e.Dst+">"+e.Mode)

@@ -236,6 +236,9 @@ func fromLima(inst *limatype.Instance) *Instance {
 		if c.MountType != nil {
 			out.MountType = *c.MountType
 		}
+		if c.User.Home != nil {
+			out.Home = *c.User.Home
+		}
 		for _, m := range c.Mounts {
 			mm := Mount{Location: paths.Host(m.Location), Writable: m.Writable != nil && *m.Writable}
 			if m.MountPoint != nil {
