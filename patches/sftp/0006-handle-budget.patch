@@ -1,5 +1,5 @@
 diff --git a/request-server.go b/request-server.go
-index 23054c5..4568a49 100644
+index 23054c5..61fab26 100644
 --- a/request-server.go
 +++ b/request-server.go
 @@ -10,6 +10,7 @@ import (
@@ -18,7 +18,7 @@ index 23054c5..4568a49 100644
  
  	mu           sync.RWMutex
  	handleCount  int
-@@ -85,6 +87,45 @@ func WithRSMaxHandles(n int) RequestServerOption {
+@@ -85,6 +87,50 @@ func WithRSMaxHandles(n int) RequestServerOption {
  	}
  }
  
@@ -35,16 +35,21 @@ index 23054c5..4568a49 100644
 +	return &HandleBudget{max: int64(max)}
 +}
 +
-+// take reports false, taking nothing, when the budget is spent.
++// take reports false, taking nothing, when the budget is spent. The count never
++// goes over max, even for a moment: a take while another one fails still succeeds.
 +func (b *HandleBudget) take() bool {
 +	if b == nil {
 +		return true
 +	}
-+	if b.n.Add(1) > b.max {
-+		b.n.Add(-1)
-+		return false
++	for {
++		n := b.n.Load()
++		if n >= b.max {
++			return false
++		}
++		if b.n.CompareAndSwap(n, n+1) {
++			return true
++		}
 +	}
-+	return true
 +}
 +
 +func (b *HandleBudget) give() {
@@ -64,7 +69,7 @@ index 23054c5..4568a49 100644
  // WithRSSequential processes requests one at a time, in the order they are received.
  //
  // By default, reads and writes run concurrently with each other and with the other
-@@ -169,6 +210,7 @@ func (rs *RequestServer) closeRequest(handle string) error {
+@@ -169,6 +215,7 @@ func (rs *RequestServer) closeRequest(handle string) error {
  
  	if r, ok := rs.openRequests[handle]; ok {
  		delete(rs.openRequests, handle)
@@ -72,7 +77,7 @@ index 23054c5..4568a49 100644
  		return r.close()
  	}
  
-@@ -248,6 +290,7 @@ func (rs *RequestServer) Serve() error {
+@@ -248,6 +295,7 @@ func (rs *RequestServer) Serve() error {
  		req.transferError(err)
  
  		delete(rs.openRequests, handle)
@@ -80,7 +85,7 @@ index 23054c5..4568a49 100644
  		req.close()
  	}
  
-@@ -314,29 +357,37 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
+@@ -314,29 +362,37 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
  			rpkt = statusFromError(pkt.ID, ErrSSHFxOpUnsupported)
  		}
  	case *sshFxpOpendirPacket:

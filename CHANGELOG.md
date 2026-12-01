@@ -35,7 +35,8 @@
   - A single file moved while the VM was stopped is bound at its new place.
   - The folders a single file's destination needs are made as the VM user
     where possible, not as root: `~/.claude/CLAUDE.md` left `~/.claude`
-    unwritable for Claude Code.
+    unwritable for Claude Code. A folder made by root before stays root's:
+    `sudo chown` it in the VM, or `--reset`.
   - A single file taken out of the list is no longer readable from the VM
     when another file is staged in its place.
 - The host deletes a file, the VM fails to create it (it exists again, or is

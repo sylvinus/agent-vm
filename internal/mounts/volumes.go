@@ -297,13 +297,11 @@ func globRe(p string) (*regexp.Regexp, error) {
 	return regexp.Compile(b.String())
 }
 
-// ProjectMountpoint makes, on the host, the mount point of a relative
-// destination rel, inside the project dir: a folder, or an empty file for a
-// file source src. virtiofs and 9p make mount points before the project is
-// mounted, and --readonly refuses the guest's write. No component may be
-// ".." or a symlink: the agent can write the project. Made without following
-// links (env.MkdirIn), since the VM could swap one in after the check.
-func ProjectMountpoint(dir, rel, src string, warn io.Writer) (string, bool) {
+// CheckProjectMountpoint is the mount point of a relative destination rel in
+// the project dir, and rel normalized, or false with a warning on warn: no
+// component may be ".." or a symlink, and it may not be the project itself.
+// It creates nothing (see ProjectMountpoint).
+func CheckProjectMountpoint(dir, rel string, warn io.Writer) (string, string, bool) {
 	w := func(format string, a ...any) { fmt.Fprintf(warn, "Warning: "+format+"\n", a...) }
 	p, norm := dir, ""
 	for _, comp := range strings.Split(rel, "/") {
@@ -312,7 +310,7 @@ func ProjectMountpoint(dir, rel, src string, warn io.Writer) (string, bool) {
 		}
 		if comp == ".." {
 			w("Mount destination '%s' (from ~/.agent-vm/volumes) goes out of the project with '..', skipping.", rel)
-			return "", false
+			return "", "", false
 		}
 		p += "/" + comp
 		if norm != "" {
@@ -321,11 +319,26 @@ func ProjectMountpoint(dir, rel, src string, warn io.Writer) (string, bool) {
 		norm += comp
 		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			w("Mount destination '%s' (from ~/.agent-vm/volumes) goes through a symlink in the project (%s), skipping.", rel, p)
-			return "", false
+			return "", "", false
 		}
 	}
 	if p == dir {
 		w("Mount destination '%s' (from ~/.agent-vm/volumes) is the project itself, skipping.", rel)
+		return "", "", false
+	}
+	return p, norm, true
+}
+
+// ProjectMountpoint makes, on the host, the mount point of a relative
+// destination rel, inside the project dir: a folder, or an empty file for a
+// file source src. virtiofs and 9p make mount points before the project is
+// mounted, and --readonly refuses the guest's write. No component may be
+// ".." or a symlink: the agent can write the project. Made without following
+// links (env.MkdirIn), since the VM could swap one in after the check.
+func ProjectMountpoint(dir, rel, src string, warn io.Writer) (string, bool) {
+	w := func(format string, a ...any) { fmt.Fprintf(warn, "Warning: "+format+"\n", a...) }
+	p, norm, ok := CheckProjectMountpoint(dir, rel, warn)
+	if !ok {
 		return "", false
 	}
 	kind, err := "file", error(nil)

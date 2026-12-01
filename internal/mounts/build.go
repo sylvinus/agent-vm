@@ -1,6 +1,7 @@
 package mounts
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -48,6 +49,9 @@ type Shares struct {
 // Build is the shares of the project's VM: the project first, then the
 // entries, read-only unless rw (and never writable under --readonly: a
 // writable volume holding the project would be a second way to write it).
+// It stages no single file: StageFiles does, once the VM is stopped. It
+// makes the mount point of a relative destination in the project
+// (ProjectMountpoint).
 func Build(s Shares) ([]vm.Mount, []FileMount) {
 	w := func(format string, a ...any) { fmt.Fprintf(s.Warn, format+"\n", a...) }
 	opts := func(writable bool) *vm.SSHFS {
@@ -81,11 +85,6 @@ func Build(s Shares) ([]vm.Mount, []FileMount) {
 			}
 			dir := paths.Host(filepath.Join(s.StateDir, "file-mounts", s.VM, strconv.Itoa(idx)))
 			staged := dir + "/" + filepath.Base(e.Src)
-			if !Stage(e.Src, staged, s.Warn) {
-				w("Warning: Failed to stage '%s', skipping.", e.Src)
-				os.RemoveAll(dir)
-				continue
-			}
 			mp := "/tmp/.agent-vm-file-mounts/" + strconv.Itoa(idx)
 			bind := dst
 			if bind == "" {
@@ -117,30 +116,47 @@ func Build(s Shares) ([]vm.Mount, []FileMount) {
 	return out, files
 }
 
+// StageFiles stages each single file in its folder (see Stage). For a
+// stopped VM only: a running one reads the folders it has.
+func StageFiles(files []FileMount, warn io.Writer) error {
+	for _, f := range files {
+		if !Stage(f.Src, f.Staging, warn) {
+			return fmt.Errorf("could not stage %s in %s", f.Src, f.Staging)
+		}
+	}
+	return nil
+}
+
 // CleanStaging removes from the VM's staging folders what files no longer
 // stage there: each folder is shared whole, so a file staged at an index
 // before, since taken out of the volumes, would stay readable from the VM.
 // For a stopped VM only: a running one keeps its mounts until it stops.
-func CleanStaging(stateDir, vmName string, files []FileMount) {
+func CleanStaging(stateDir, vmName string, files []FileMount) error {
 	root := filepath.Join(stateDir, "file-mounts", vmName)
 	keep := map[string]string{}
 	for _, f := range files {
 		keep[filepath.Base(filepath.Dir(f.Staging))] = filepath.Base(f.Staging)
 	}
-	dirs, _ := os.ReadDir(root)
+	dirs, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	errs := []error{err}
 	for _, d := range dirs {
 		name, used := keep[d.Name()]
 		if !used {
-			os.RemoveAll(filepath.Join(root, d.Name()))
+			errs = append(errs, os.RemoveAll(filepath.Join(root, d.Name())))
 			continue
 		}
-		in, _ := os.ReadDir(filepath.Join(root, d.Name()))
+		in, err := os.ReadDir(filepath.Join(root, d.Name()))
+		errs = append(errs, err)
 		for _, o := range in {
 			if o.Name() != name {
-				os.RemoveAll(filepath.Join(root, d.Name(), o.Name()))
+				errs = append(errs, os.RemoveAll(filepath.Join(root, d.Name(), o.Name())))
 			}
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // Stage puts src at dst by a hardlink, which keeps it in step with the host

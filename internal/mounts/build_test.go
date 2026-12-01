@@ -68,6 +68,13 @@ func TestBuildBash(t *testing.T) {
 			if strings.ReplaceAll(warn.String(), gs.root, "ROOT") != strings.ReplaceAll(r.Stderr, bs.root, "ROOT") {
 				t.Errorf("warnings: %q, bash %q", warn.String(), r.Stderr)
 			}
+			// Build stages nothing: the VM may run. StageFiles does.
+			if _, err := os.Stat(gs.state + "/file-mounts"); err == nil {
+				t.Error("Build staged a file")
+			}
+			if err := StageFiles(files, &warn); err != nil {
+				t.Fatal(err)
+			}
 			if fi, err := os.Stat(gs.state + "/file-mounts/t-00000000/0/file.txt"); err != nil || !fi.Mode().IsRegular() {
 				t.Error("the file was not staged")
 			}

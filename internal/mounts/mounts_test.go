@@ -2,6 +2,7 @@ package mounts
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -151,9 +152,10 @@ func TestEntriesTildeDestination(t *testing.T) {
 	}
 }
 
-// A single file taken out of the volumes: Build leaves it where a running VM
-// still reads it, CleanStaging (VM stopped) takes it out of the folder its
-// index now gives another file, and drops the folders no file uses.
+// A single file taken out of the volumes: Build changes no staging folder,
+// which a running VM reads; once it stops, StageFiles puts the next file in
+// the folder of its index and CleanStaging takes the old one out, and drops
+// the folders no file uses.
 func TestBuildRestagedFolderHoldsOneFile(t *testing.T) {
 	s := newSandbox(t)
 	os.WriteFile(s.root+"/data/other.txt", []byte("y"), 0o644)
@@ -163,7 +165,9 @@ func TestBuildRestagedFolderHoldsOneFile(t *testing.T) {
 		_, files := Build(Shares{VM: "v", Dir: s.proj, Writable: true, Entries: Entries(file, s.proj, s.home, "/home/me.guest", s.refs(), io.Discard), StateDir: s.state, Warn: io.Discard})
 		return files
 	}
-	build(s.root+"/data/file.txt:/etc/a", s.root+"/data/other.txt:/etc/b")
+	if err := StageFiles(build(s.root+"/data/file.txt:/etc/a", s.root+"/data/other.txt:/etc/b"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
 	files := build(s.root + "/data/other.txt:/etc/b")
 	if len(files) != 1 {
 		t.Fatalf("files: %+v", files)
@@ -177,15 +181,25 @@ func TestBuildRestagedFolderHoldsOneFile(t *testing.T) {
 		return strings.Join(names, ",")
 	}
 	staging := filepath.Dir(files[0].Staging)
-	if got := ls(staging); got != "file.txt,other.txt" {
+	if got := ls(staging); got != "file.txt" {
 		t.Errorf("Build, for a running VM: %q", got)
 	}
-	CleanStaging(s.state, "v", files)
+	if err := errors.Join(StageFiles(files, io.Discard), CleanStaging(s.state, "v", files)); err != nil {
+		t.Fatal(err)
+	}
 	if got := ls(staging); got != "other.txt" {
 		t.Errorf("cleaned: %q", got)
 	}
 	if got := ls(filepath.Dir(staging)); got != "0" {
 		t.Errorf("folders left: %q", got)
+	}
+	// Nothing staged yet is no error; a folder that cannot be read is one.
+	if err := CleanStaging(s.state, "none", nil); err != nil {
+		t.Errorf("nothing staged: %v", err)
+	}
+	os.WriteFile(filepath.Join(s.state, "file-mounts", "bad"), nil, 0o644)
+	if err := CleanStaging(s.state, "bad", nil); err == nil {
+		t.Error("an unreadable staging folder said nothing")
 	}
 }
 

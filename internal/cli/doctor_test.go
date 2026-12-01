@@ -72,6 +72,14 @@ func TestDoctorVolumes(t *testing.T) {
 		t.Errorf("--readonly:\n%s", o)
 	}
 
+	// A destination start refuses: said once, not waiting for a restart.
+	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/.f\n"+vol+":~/other:rw\n"+vol+":sub/../x\n"), 0o644)
+	o = out()
+	has(o, "  warn  volumes: Mount destination 'sub/../x' (from ~/.agent-vm/volumes) goes out of the project with '..', skipping.")
+	if strings.Contains(o, "x (ro): not in the VM yet") {
+		t.Errorf("refused destination said as waiting:\n%s", o)
+	}
+
 	// The file removed: an empty list, what the VM keeps said.
 	os.Remove(se.state.Path("volumes"))
 	has(out(), "  warn  volume: "+vol+" at /home/me.guest/other: in the VM, no longer in ~/.agent-vm/volumes",

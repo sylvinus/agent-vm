@@ -100,16 +100,21 @@ func NewHandleBudget(max int) *HandleBudget {
 	return &HandleBudget{max: int64(max)}
 }
 
-// take reports false, taking nothing, when the budget is spent.
+// take reports false, taking nothing, when the budget is spent. The count never
+// goes over max, even for a moment: a take while another one fails still succeeds.
 func (b *HandleBudget) take() bool {
 	if b == nil {
 		return true
 	}
-	if b.n.Add(1) > b.max {
-		b.n.Add(-1)
-		return false
+	for {
+		n := b.n.Load()
+		if n >= b.max {
+			return false
+		}
+		if b.n.CompareAndSwap(n, n+1) {
+			return true
+		}
 	}
-	return true
 }
 
 func (b *HandleBudget) give() {

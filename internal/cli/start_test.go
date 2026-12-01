@@ -180,6 +180,13 @@ func TestStartVolumesChangedWhileRunning(t *testing.T) {
 	if se.run("run", "true") != 0 || strings.Contains(se.out(), said) {
 		t.Errorf("unchanged: %s", se.out())
 	}
+	// The project's own share differing is not a volumes edit.
+	mp := se.fake.VMs[name].Mounts[0].MountPoint
+	se.fake.VMs[name].Mounts[0].MountPoint = "/elsewhere"
+	if se.run("run", "true"); strings.Contains(se.out(), said) {
+		t.Errorf("project share drift said as volumes: %s", se.out())
+	}
+	se.fake.VMs[name].Mounts[0].MountPoint = mp
 	asked := func(answers ...string) *startEnv {
 		s := &startEnv{testEnv: newTestEnv(t, se.fake, answers...), g: se.g, home: se.home, proj: se.proj}
 		s.state = se.state
@@ -190,6 +197,10 @@ func TestStartVolumesChangedWhileRunning(t *testing.T) {
 	file := paths.Host(filepath.Join(t.TempDir(), "f.txt"))
 	os.WriteFile(file, []byte("x"), 0o644)
 	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"), 0o644)
+	// --readonly on it: one question, --readonly's, which applies both.
+	if s := asked("n\n"); s.run("--readonly", "run", "true") != 1 || strings.Contains(s.out(), said) || strings.Count(s.out(), "?") != 1 {
+		t.Errorf("--readonly, volumes changed: %s", s.out())
+	}
 	if se.run("run", "true") != 0 || !strings.Contains(se.out(), "Warning: VM '"+name+"' "+said) || !strings.Contains(se.out(), "Not applied: 'agent-vm stop', then run again.") {
 		t.Errorf("no terminal: %s", se.out())
 	}
@@ -217,6 +228,17 @@ func TestStartVolumesChangedWhileRunning(t *testing.T) {
 	if se.run("run", "true") != 0 || !strings.Contains(se.out(), said) {
 		t.Errorf("file moved: %s", se.out())
 	}
+	// A file added while it runs is not staged where the VM reads, not yet.
+	file2 := paths.Host(filepath.Join(t.TempDir(), "g.txt"))
+	os.WriteFile(file2, []byte("y"), 0o644)
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"+file+":~/b.txt\n"+file2+":~/g.txt\n"), 0o644)
+	if se.run("run", "true") != 0 || !strings.Contains(se.out(), said) {
+		t.Errorf("file added, running: %s", se.out())
+	}
+	if _, err := os.Stat(filepath.Join(string(se.state), "file-mounts", name, "1")); err == nil {
+		t.Error("a file staged for the running VM before its restart")
+	}
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"+file+":~/b.txt\n"), 0o644)
 	// Stopped: applied before it boots, a single file's new place too.
 	se.fake.VMs[name].Status = vm.Stopped
 	if se.run("run", "true") != 0 || !strings.Contains(se.state.ReadMarker(state.FileMountsOf, name), "|/home/me.guest/b.txt") {
@@ -245,6 +267,51 @@ func TestStartVolumesChangedWhileRunning(t *testing.T) {
 	}
 }
 
+// Single files that cannot be staged: the start stops, said, before the VM's
+// shares, the record of its files or the files staged before change.
+func TestStartStagingFails(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	name := vmname.Name(se.proj)
+	if se.run("run", "true") != 0 {
+		t.Fatal(se.out())
+	}
+	file := paths.Host(filepath.Join(t.TempDir(), "f.txt"))
+	os.WriteFile(file, []byte("x"), 0o644)
+	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/f.txt\n"), 0o644)
+	os.WriteFile(se.state.Marker(state.FileMountsOf, name), []byte("previous\n"), 0o644)
+	os.MkdirAll(filepath.Join(string(se.state), "file-mounts"), 0o755)
+	os.WriteFile(filepath.Join(string(se.state), "file-mounts", name), nil, 0o644)
+	se.fake.VMs[name].Status = vm.Stopped
+	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "could not stage the single files") {
+		t.Errorf("staging fails: %s", se.out())
+	}
+	if strings.Contains(se.fake.CallLog(), "edit") || strings.Contains(se.fake.CallLog(), "start") || se.state.ReadMarker(state.FileMountsOf, name) != "previous" {
+		t.Errorf("changed anyway: %q\n%s", se.state.ReadMarker(state.FileMountsOf, name), se.fake.CallLog())
+	}
+
+	// A second file that cannot be staged: the first one's earlier folder,
+	// still in the VM's config, is left as it was.
+	os.Remove(filepath.Join(string(se.state), "file-mounts", name))
+	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/f.txt\n"), 0o644)
+	if se.run("run", "true") != 0 {
+		t.Fatal(se.out())
+	}
+	old := filepath.Join(string(se.state), "file-mounts", name, "0", "f.txt")
+	gone := paths.Host(filepath.Join(t.TempDir(), "g.txt"))
+	os.WriteFile(gone, []byte("y"), 0o644)
+	os.WriteFile(se.state.Path("volumes"), []byte(gone+":~/g.txt\n"), 0o644)
+	// Staging g.txt fails: a folder in its way.
+	os.MkdirAll(filepath.Join(string(se.state), "file-mounts", name, "0", "g.txt", "x"), 0o755)
+	se.fake.VMs[name].Status = vm.Stopped
+	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "could not stage the single files") {
+		t.Errorf("second staging fails: %s", se.out())
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Errorf("the file staged before was removed: %v", err)
+	}
+}
+
 // The shares need the VM's home, read from Lima: without it, an error, not
 // a list missing the ~/ entries, and nothing kept for the next call.
 func TestSharesNeedTheVM(t *testing.T) {
@@ -252,9 +319,15 @@ func TestSharesNeedTheVM(t *testing.T) {
 	os.WriteFile(se.state.Path("volumes"), []byte(se.home+"/vol:~/vol\n"), 0o644)
 	os.MkdirAll(se.home+"/vol", 0o755)
 	s := &start{app: se.app, ctx: context.Background(), name: "gone-00000000", dir: se.proj}
-	if _, _, err := s.shares(true); err == nil || s.built != nil || !strings.Contains(se.stderr.String(), "could not read the config of VM 'gone-00000000'") {
+	if _, _, err := s.shares(true); err == nil || s.built != nil || !strings.Contains(se.stderr.String(), "Error: VM 'gone-00000000' is not there") {
 		t.Errorf("no VM: %v %+v %s", err, s.built, se.out())
 	}
+	se.stderr.Reset()
+	se.fake.Err = errors.New("lima broke")
+	if _, _, err := s.shares(true); err == nil || s.built != nil || !strings.Contains(se.stderr.String(), "could not read the config of VM 'gone-00000000' from Lima: lima broke") {
+		t.Errorf("Lima fails: %v %+v %s", err, s.built, se.out())
+	}
+	se.fake.Err = nil
 	se.fake.VMs["gone-00000000"] = &vm.Instance{Name: "gone-00000000", Home: "/home/me.guest"}
 	if ms, _, err := s.shares(true); err != nil || len(ms) != 2 || ms[1].MountPoint != "/home/me.guest/vol" {
 		t.Errorf("VM there: %v %+v", err, ms)

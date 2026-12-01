@@ -322,7 +322,14 @@ func (d *doctor) volumes(dir string, inst *vm.Instance) {
 		case at == "":
 			at = paths.Guest(en.Src)
 		case !strings.HasPrefix(at, "/") && !strings.HasPrefix(at, "~"):
-			at = paths.Guest(paths.Join(dir, at))
+			// What start refuses (.., a symlink), said and left out.
+			var why bytes.Buffer
+			p, _, ok := mounts.CheckProjectMountpoint(dir, at, &why)
+			if !ok {
+				d.line("warn", "volumes: "+strings.TrimPrefix(strings.TrimSuffix(why.String(), "\n"), "Warning: "))
+				continue
+			}
+			at = paths.Guest(p)
 		}
 		key := en.Src + "|" + at
 		wanted[key] = true

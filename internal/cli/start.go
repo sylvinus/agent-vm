@@ -68,8 +68,12 @@ func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount, error) {
 	}
 	// The VM exists by now: cloned before its first shares.
 	inst, err := s.get(s.name)
-	if err != nil || inst == nil {
+	switch {
+	case err != nil:
 		s.warnf("Error: could not read the config of VM '%s' from Lima: %v", s.name, err)
+		return nil, nil, errStop
+	case inst == nil:
+		s.warnf("Error: VM '%s' is not there: its shares cannot be set.", s.name)
 		return nil, nil, errStop
 	}
 	s.built, s.builtFiles = mounts.Build(mounts.Shares{
@@ -91,13 +95,22 @@ func (s *start) applyShares(writable bool) error {
 	if err != nil {
 		return err
 	}
+	// Stopped: its single files are staged now, then those it no longer gets
+	// go, only once all are staged. A failure leaves the record of the
+	// previous ones for the next start.
+	err = mounts.StageFiles(files, s.io.Stderr)
+	if err == nil {
+		err = mounts.CleanStaging(string(s.state), s.name, files)
+	}
+	if err != nil {
+		s.warnf("Error: could not stage the single files of ~/.agent-vm/volumes for VM '%s':\n%v", s.name, err)
+		return errStop
+	}
 	mt := vm.ReverseSSHFS
 	if err := b.Edit(s.ctx, s.name, vm.Settings{Mounts: &ms, MountType: &mt}); err != nil {
 		s.warnf("Error: could not set the shares of VM '%s':\n%v", s.name, err)
 		return errStop
 	}
-	// Stopped, so the staged files the VM no longer gets can go.
-	mounts.CleanStaging(string(s.state), s.name, files)
 	cache := s.state.Marker(state.FileMountsOf, s.name)
 	if err := os.Remove(cache); err != nil && !os.IsNotExist(err) {
 		s.warnf("Error: could not remove %s:\n%v", cache, err)
@@ -304,14 +317,17 @@ func sharesDiffer(inst *vm.Instance, want []vm.Mount) bool {
 	return !reflect.DeepEqual(norm(inst.Mounts), norm(want)) || inst.MountType != vm.ReverseSSHFS
 }
 
-// volumesStale reports whether inst's shares differ from want in folder,
-// place or mode, or the single files recorded for it from files: what an
-// edit of ~/.agent-vm/volumes changes. sshfs's options are left out.
-func volumesStale(inst *vm.Instance, want []vm.Mount, files []mounts.FileMount, recorded string) bool {
+// volumesStale reports whether inst's shares besides the project dir's
+// differ from want in folder, place or mode, or the single files recorded
+// for it from files: what an edit of ~/.agent-vm/volumes changes. sshfs's
+// options, and the project's share, are left out.
+func volumesStale(inst *vm.Instance, want []vm.Mount, files []mounts.FileMount, recorded, dir string) bool {
 	key := func(ms []vm.Mount) []string {
 		var out []string
 		for _, m := range ms {
-			out = append(out, fmt.Sprint(m.Location, "|", m.MountPoint, "|", m.Writable))
+			if m.Location != dir {
+				out = append(out, fmt.Sprint(m.Location, "|", m.MountPoint, "|", m.Writable))
+			}
 		}
 		return out
 	}
@@ -559,7 +575,7 @@ func (s *start) ensureRunningLocked() error {
 	gitStale := !o.Scratch && wasProtected != s.protect
 	namesStale := s.protect && wasProtected && unprotected(inst, s.names) != ""
 	// Single files too: one moved keeps its share, only its bind changes.
-	volStale := volumesStale(inst, want, files, s.state.ReadMarker(state.FileMountsOf, s.name))
+	volStale := volumesStale(inst, want, files, s.state.ReadMarker(state.FileMountsOf, s.name), s.dir)
 	stale := sharesDiffer(inst, want) || volStale
 	declined := false
 	if !o.ReadOnly && wasRunning && s.protect && (gitStale || namesStale) {
