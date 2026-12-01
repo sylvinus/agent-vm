@@ -364,11 +364,15 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
 		}
 		request := requestFromPacket(ctx, pkt, rs.startDirectory)
 		handle := rs.nextRequest(request)
+		// An error, or a panic in the handler: the handle goes, its budget back.
+		opened := false
+		defer func() {
+			if !opened {
+				rs.closeRequest(handle)
+			}
+		}()
 		rpkt = request.opendir(rs.Handlers, pkt)
-		if _, ok := rpkt.(*sshFxpHandlePacket); !ok {
-			// if we return an error we have to remove the handle from the active ones
-			rs.closeRequest(handle)
-		}
+		_, opened = rpkt.(*sshFxpHandlePacket)
 	case *sshFxpOpenPacket:
 		if rs.handleLimitReached() || !rs.budget.take() {
 			rpkt = statusFromError(pkt.ID, errTooManyHandles)
@@ -376,11 +380,14 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
 		}
 		request := requestFromPacket(ctx, pkt, rs.startDirectory)
 		handle := rs.nextRequest(request)
+		opened := false
+		defer func() {
+			if !opened {
+				rs.closeRequest(handle)
+			}
+		}()
 		rpkt = request.open(rs.Handlers, pkt)
-		if _, ok := rpkt.(*sshFxpHandlePacket); !ok {
-			// if we return an error we have to remove the handle from the active ones
-			rs.closeRequest(handle)
-		}
+		_, opened = rpkt.(*sshFxpHandlePacket)
 	case *sshFxpFstatPacket:
 		handle := pkt.getHandle()
 		request, ok := rs.getRequest(handle)

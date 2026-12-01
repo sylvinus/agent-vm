@@ -19,14 +19,19 @@ import (
 )
 
 // osHandlers serves dir with *os.File handles, write-only opens get an O_WRONLY file.
-// Stat of "/panic" panics, Stat of "/slow" takes 100ms.
+// Stat and OPEN of "/panic" panic, Stat of "/slow" takes 100ms.
 type osHandlers struct {
 	dir string
 }
 
 func (h *osHandlers) p(r *Request) string { return filepath.Join(h.dir, r.Filepath) }
 
-func (h *osHandlers) Fileread(r *Request) (io.ReaderAt, error) { return os.Open(h.p(r)) }
+func (h *osHandlers) Fileread(r *Request) (io.ReaderAt, error) {
+	if r.Filepath == "/panic" {
+		panic("handler bug")
+	}
+	return os.Open(h.p(r))
+}
 func (h *osHandlers) Filewrite(r *Request) (io.WriterAt, error) {
 	return os.OpenFile(h.p(r), os.O_WRONLY|os.O_CREATE, 0o644)
 }
@@ -183,6 +188,12 @@ func TestRequestServerHandleBudget(t *testing.T) {
 	require.Equal(t, uint32(sshFxOk), c1.status())
 	c2.send(sshFxpOpen, "/missing", uint32(sshFxfRead), uint32(0))
 	assert.Equal(t, uint32(sshFxNoSuchFile), c2.status())
+	// A handler that panics on OPEN or OPENDIR takes nothing either.
+	c2.send(sshFxpOpen, "/panic", uint32(sshFxfRead), uint32(0))
+	assert.Equal(t, uint32(sshFxFailure), c2.status())
+	c2.send(sshFxpOpendir, "/panic")
+	assert.Equal(t, uint32(sshFxFailure), c2.status())
+	assert.Equal(t, int64(1), b.n.Load(), "slots taken after the panics")
 	c2.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
 
 	// c2 holds both and goes away: its server closes them.

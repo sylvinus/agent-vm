@@ -61,6 +61,21 @@ func TestDoctorVolumes(t *testing.T) {
 	if strings.Contains(o, "no longer in") || strings.Contains(o, "file-mounts") {
 		t.Errorf("after the restart:\n%s", o)
 	}
+
+	// The mode changed: the same folder and place are not enough.
+	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/.f\n"+vol+":~/other:rw\n"), 0o644)
+	has(out(), "  warn  volume: "+vol+" at /home/me.guest/other (rw): ro in the VM")
+	// Started with --readonly: every share is ro, as asked.
+	se.fake.VMs[vmname.Name(se.proj)].Status = vm.Stopped
+	se.run("--readonly", "run", "true")
+	if o = out(); !strings.Contains(o, "  ok    volume: "+vol+" at /home/me.guest/other (ro)") {
+		t.Errorf("--readonly:\n%s", o)
+	}
+
+	// The file removed: an empty list, what the VM keeps said.
+	os.Remove(se.state.Path("volumes"))
+	has(out(), "  warn  volume: "+vol+" at /home/me.guest/other: in the VM, no longer in ~/.agent-vm/volumes",
+		"  warn  volume: "+file+" at /home/me.guest/.f: in the VM, no longer in ~/.agent-vm/volumes")
 }
 
 func TestDoctor(t *testing.T) {

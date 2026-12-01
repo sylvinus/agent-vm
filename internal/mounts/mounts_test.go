@@ -151,8 +151,9 @@ func TestEntriesTildeDestination(t *testing.T) {
 	}
 }
 
-// A single file taken out of the volumes leaves the staging folder its index
-// now gives another one: the VM, which shares that folder, no longer sees it.
+// A single file taken out of the volumes: Build leaves it where a running VM
+// still reads it, CleanStaging (VM stopped) takes it out of the folder its
+// index now gives another file, and drops the folders no file uses.
 func TestBuildRestagedFolderHoldsOneFile(t *testing.T) {
 	s := newSandbox(t)
 	os.WriteFile(s.root+"/data/other.txt", []byte("y"), 0o644)
@@ -167,13 +168,24 @@ func TestBuildRestagedFolderHoldsOneFile(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatalf("files: %+v", files)
 	}
-	des, _ := os.ReadDir(filepath.Dir(files[0].Staging))
-	var names []string
-	for _, d := range des {
-		names = append(names, d.Name())
+	ls := func(d string) string {
+		des, _ := os.ReadDir(d)
+		var names []string
+		for _, e := range des {
+			names = append(names, e.Name())
+		}
+		return strings.Join(names, ",")
 	}
-	if strings.Join(names, ",") != "other.txt" {
-		t.Errorf("staging folder holds %q", names)
+	staging := filepath.Dir(files[0].Staging)
+	if got := ls(staging); got != "file.txt,other.txt" {
+		t.Errorf("Build, for a running VM: %q", got)
+	}
+	CleanStaging(s.state, "v", files)
+	if got := ls(staging); got != "other.txt" {
+		t.Errorf("cleaned: %q", got)
+	}
+	if got := ls(filepath.Dir(staging)); got != "0" {
+		t.Errorf("folders left: %q", got)
 	}
 }
 

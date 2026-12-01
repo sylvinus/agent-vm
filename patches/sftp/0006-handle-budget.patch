@@ -1,5 +1,5 @@
 diff --git a/request-server.go b/request-server.go
-index 23054c5..c66d76a 100644
+index 23054c5..4568a49 100644
 --- a/request-server.go
 +++ b/request-server.go
 @@ -10,6 +10,7 @@ import (
@@ -80,7 +80,7 @@ index 23054c5..c66d76a 100644
  		req.close()
  	}
  
-@@ -314,7 +357,8 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
+@@ -314,29 +357,37 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
  			rpkt = statusFromError(pkt.ID, ErrSSHFxOpUnsupported)
  		}
  	case *sshFxpOpendirPacket:
@@ -90,20 +90,71 @@ index 23054c5..c66d76a 100644
  			rpkt = statusFromError(pkt.ID, errTooManyHandles)
  			break
  		}
-@@ -326,7 +370,7 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
- 			rs.closeRequest(handle)
- 		}
+ 		request := requestFromPacket(ctx, pkt, rs.startDirectory)
+ 		handle := rs.nextRequest(request)
++		// An error, or a panic in the handler: the handle goes, its budget back.
++		opened := false
++		defer func() {
++			if !opened {
++				rs.closeRequest(handle)
++			}
++		}()
+ 		rpkt = request.opendir(rs.Handlers, pkt)
+-		if _, ok := rpkt.(*sshFxpHandlePacket); !ok {
+-			// if we return an error we have to remove the handle from the active ones
+-			rs.closeRequest(handle)
+-		}
++		_, opened = rpkt.(*sshFxpHandlePacket)
  	case *sshFxpOpenPacket:
 -		if rs.handleLimitReached() {
 +		if rs.handleLimitReached() || !rs.budget.take() {
  			rpkt = statusFromError(pkt.ID, errTooManyHandles)
  			break
  		}
+ 		request := requestFromPacket(ctx, pkt, rs.startDirectory)
+ 		handle := rs.nextRequest(request)
++		opened := false
++		defer func() {
++			if !opened {
++				rs.closeRequest(handle)
++			}
++		}()
+ 		rpkt = request.open(rs.Handlers, pkt)
+-		if _, ok := rpkt.(*sshFxpHandlePacket); !ok {
+-			// if we return an error we have to remove the handle from the active ones
+-			rs.closeRequest(handle)
+-		}
++		_, opened = rpkt.(*sshFxpHandlePacket)
+ 	case *sshFxpFstatPacket:
+ 		handle := pkt.getHandle()
+ 		request, ok := rs.getRequest(handle)
 diff --git a/request-server_robust_test.go b/request-server_robust_test.go
-index ab24867..4c4b1b3 100644
+index ab24867..4007a43 100644
 --- a/request-server_robust_test.go
 +++ b/request-server_robust_test.go
-@@ -162,6 +162,35 @@ func TestRequestServerMaxHandles(t *testing.T) {
+@@ -19,14 +19,19 @@ import (
+ )
+ 
+ // osHandlers serves dir with *os.File handles, write-only opens get an O_WRONLY file.
+-// Stat of "/panic" panics, Stat of "/slow" takes 100ms.
++// Stat and OPEN of "/panic" panic, Stat of "/slow" takes 100ms.
+ type osHandlers struct {
+ 	dir string
+ }
+ 
+ func (h *osHandlers) p(r *Request) string { return filepath.Join(h.dir, r.Filepath) }
+ 
+-func (h *osHandlers) Fileread(r *Request) (io.ReaderAt, error) { return os.Open(h.p(r)) }
++func (h *osHandlers) Fileread(r *Request) (io.ReaderAt, error) {
++	if r.Filepath == "/panic" {
++		panic("handler bug")
++	}
++	return os.Open(h.p(r))
++}
+ func (h *osHandlers) Filewrite(r *Request) (io.WriterAt, error) {
+ 	return os.OpenFile(h.p(r), os.O_WRONLY|os.O_CREATE, 0o644)
+ }
+@@ -162,6 +167,41 @@ func TestRequestServerMaxHandles(t *testing.T) {
  	c.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
  }
  
@@ -128,6 +179,12 @@ index ab24867..4c4b1b3 100644
 +	require.Equal(t, uint32(sshFxOk), c1.status())
 +	c2.send(sshFxpOpen, "/missing", uint32(sshFxfRead), uint32(0))
 +	assert.Equal(t, uint32(sshFxNoSuchFile), c2.status())
++	// A handler that panics on OPEN or OPENDIR takes nothing either.
++	c2.send(sshFxpOpen, "/panic", uint32(sshFxfRead), uint32(0))
++	assert.Equal(t, uint32(sshFxFailure), c2.status())
++	c2.send(sshFxpOpendir, "/panic")
++	assert.Equal(t, uint32(sshFxFailure), c2.status())
++	assert.Equal(t, int64(1), b.n.Load(), "slots taken after the panics")
 +	c2.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
 +
 +	// c2 holds both and goes away: its server closes them.

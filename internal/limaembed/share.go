@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // What Lima finds in <prefix>/share/lima next to limactl: the guest agent and
@@ -85,16 +86,24 @@ func writeIfChanged(dst string, want []byte) error {
 		os.Remove(f.Name())
 		return err
 	}
-	if err := os.Rename(f.Name(), dst); err != nil {
-		os.Remove(f.Name())
-		// Windows refuses to replace a file another run has open: done if
-		// that run put the same content there.
-		if have, rerr := os.ReadFile(dst); rerr == nil && bytes.Equal(have, want) {
+	// Windows refuses to replace a file another run has open, reading it
+	// above: tried again for a while, as Go's own tools do, unless that run
+	// put the same content there.
+	for i := 0; ; i++ {
+		err := os.Rename(f.Name(), dst)
+		if err == nil {
 			return nil
 		}
-		return err
+		if have, rerr := os.ReadFile(dst); rerr == nil && bytes.Equal(have, want) {
+			os.Remove(f.Name())
+			return nil
+		}
+		if runtime.GOOS != "windows" || i == 100 {
+			os.Remove(f.Name())
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	return nil
 }
 
 // guestArch is this host's architecture as Lima names guest agents.

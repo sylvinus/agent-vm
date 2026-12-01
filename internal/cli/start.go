@@ -51,10 +51,12 @@ func (s *start) running() bool {
 // read-only names, it is what enforces them; without, the builtin SFTP
 // server still serves the shares alone.
 //
-// Built once per mode and names, so its warnings show once.
-func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount) {
+// Built once per mode and names, so its warnings show once. An error, said,
+// when the VM's home cannot be read: without it, the ~/ entries would be
+// left out.
+func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount, error) {
 	if s.opts.Scratch {
-		return []vm.Mount{}, nil
+		return []vm.Mount{}, nil, nil
 	}
 	n := s.names
 	if !s.protect {
@@ -62,19 +64,20 @@ func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount) {
 	}
 	key := fmt.Sprint(writable, n)
 	if s.built != nil && s.builtKey == key {
-		return s.built, s.builtFiles
+		return s.built, s.builtFiles, nil
 	}
 	// The VM exists by now: cloned before its first shares.
-	home := ""
-	if inst, err := s.get(s.name); err == nil && inst != nil {
-		home = inst.Home
+	inst, err := s.get(s.name)
+	if err != nil || inst == nil {
+		s.warnf("Error: could not read the config of VM '%s' from Lima: %v", s.name, err)
+		return nil, nil, errStop
 	}
 	s.built, s.builtFiles = mounts.Build(mounts.Shares{
 		VM: s.name, Dir: s.dir, Writable: writable, Names: n,
-		Entries: s.entries(s.dir, home, s.io.Stderr), StateDir: string(s.state), Warn: s.io.Stderr,
+		Entries: s.entries(s.dir, inst.Home, s.io.Stderr), StateDir: string(s.state), Warn: s.io.Stderr,
 	})
 	s.builtKey = key
-	return s.built, s.builtFiles
+	return s.built, s.builtFiles, nil
 }
 
 // applyShares gives the stopped VM its shares, and records the single files
@@ -84,12 +87,17 @@ func (s *start) applyShares(writable bool) error {
 	if err != nil {
 		return err
 	}
-	ms, files := s.shares(writable)
+	ms, files, err := s.shares(writable)
+	if err != nil {
+		return err
+	}
 	mt := vm.ReverseSSHFS
 	if err := b.Edit(s.ctx, s.name, vm.Settings{Mounts: &ms, MountType: &mt}); err != nil {
 		s.warnf("Error: could not set the shares of VM '%s':\n%v", s.name, err)
 		return errStop
 	}
+	// Stopped, so the staged files the VM no longer gets can go.
+	mounts.CleanStaging(string(s.state), s.name, files)
 	cache := s.state.Marker(state.FileMountsOf, s.name)
 	if err := os.Remove(cache); err != nil && !os.IsNotExist(err) {
 		s.warnf("Error: could not remove %s:\n%v", cache, err)
@@ -543,7 +551,10 @@ func (s *start) ensureRunningLocked() error {
 		s.warnf("Error: could not query Lima: %v", err)
 		return errStop
 	}
-	want, files := s.shares(wantWritable)
+	want, files, err := s.shares(wantWritable)
+	if err != nil {
+		return err
+	}
 	wasProtected := len(inst.Mounts) > 0 && unprotected(inst, nil) == ""
 	gitStale := !o.Scratch && wasProtected != s.protect
 	namesStale := s.protect && wasProtected && unprotected(inst, s.names) != ""

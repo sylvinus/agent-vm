@@ -81,16 +81,6 @@ func Build(s Shares) ([]vm.Mount, []FileMount) {
 			}
 			dir := paths.Host(filepath.Join(s.StateDir, "file-mounts", s.VM, strconv.Itoa(idx)))
 			staged := dir + "/" + filepath.Base(e.Src)
-			// The folder is shared whole: a file staged at this index before,
-			// since removed from the volumes, goes. The folder itself stays,
-			// the share of a running VM being on it.
-			if old, err := os.ReadDir(dir); err == nil {
-				for _, o := range old {
-					if o.Name() != filepath.Base(e.Src) {
-						os.RemoveAll(filepath.Join(dir, o.Name()))
-					}
-				}
-			}
 			if !Stage(e.Src, staged, s.Warn) {
 				w("Warning: Failed to stage '%s', skipping.", e.Src)
 				os.RemoveAll(dir)
@@ -125,6 +115,32 @@ func Build(s Shares) ([]vm.Mount, []FileMount) {
 		out = append(out, vm.Mount{Location: e.Src, MountPoint: mp, Writable: writable, SSHFS: opts(writable)})
 	}
 	return out, files
+}
+
+// CleanStaging removes from the VM's staging folders what files no longer
+// stage there: each folder is shared whole, so a file staged at an index
+// before, since taken out of the volumes, would stay readable from the VM.
+// For a stopped VM only: a running one keeps its mounts until it stops.
+func CleanStaging(stateDir, vmName string, files []FileMount) {
+	root := filepath.Join(stateDir, "file-mounts", vmName)
+	keep := map[string]string{}
+	for _, f := range files {
+		keep[filepath.Base(filepath.Dir(f.Staging))] = filepath.Base(f.Staging)
+	}
+	dirs, _ := os.ReadDir(root)
+	for _, d := range dirs {
+		name, used := keep[d.Name()]
+		if !used {
+			os.RemoveAll(filepath.Join(root, d.Name()))
+			continue
+		}
+		in, _ := os.ReadDir(filepath.Join(root, d.Name()))
+		for _, o := range in {
+			if o.Name() != name {
+				os.RemoveAll(filepath.Join(root, d.Name(), o.Name()))
+			}
+		}
+	}
 }
 
 // Stage puts src at dst by a hardlink, which keeps it in step with the host

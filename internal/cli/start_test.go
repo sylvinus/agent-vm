@@ -25,6 +25,7 @@ import (
 type guest struct {
 	fake     *vmtest.Fake
 	lost     bool
+	mu       sync.Mutex // the recorder: runs can call shell at once
 	payloads []string
 	ran      [][]string
 }
@@ -32,7 +33,9 @@ type guest struct {
 func (g *guest) shell(name string, o vm.ShellOpts) int {
 	if len(o.Args) > 2 && o.Args[0] == "sh" && o.Args[2] == probeScript {
 		b, _ := io.ReadAll(o.Stdin)
+		g.mu.Lock()
 		g.payloads = append(g.payloads, string(b))
+		g.mu.Unlock()
 		fmt.Fprintln(o.Stdout, "env-ok")
 		if o.Args[6] != "" && !g.lost {
 			fmt.Fprintln(o.Stdout, "share-ok")
@@ -43,7 +46,9 @@ func (g *guest) shell(name string, o vm.ShellOpts) int {
 		}
 		return 0
 	}
+	g.mu.Lock()
 	g.ran = append(g.ran, append([]string{o.Workdir}, o.Args...))
+	g.mu.Unlock()
 	return 0
 }
 
@@ -225,6 +230,34 @@ func TestStartVolumesChangedWhileRunning(t *testing.T) {
 	s := asked("n\n", "y\n")
 	if s.run("run", "true") != 0 || strings.Count(s.out(), "Restart it now to apply them?") != 1 || !strings.Contains(s.out(), said) {
 		t.Errorf(".git restart declined: %s", s.out())
+	}
+	// Running, the file taken out stays staged; once stopped and started, gone.
+	staged := filepath.Join(string(se.state), "file-mounts", name, "0", "f.txt")
+	if _, err := os.Stat(staged); err != nil {
+		t.Errorf("unstaged while running: %v", err)
+	}
+	se.fake.VMs[name].Status = vm.Stopped
+	if se.run("run", "true") != 0 {
+		t.Fatal(se.out())
+	}
+	if _, err := os.Stat(filepath.Dir(staged)); err == nil {
+		t.Error("staged file left after the restart")
+	}
+}
+
+// The shares need the VM's home, read from Lima: without it, an error, not
+// a list missing the ~/ entries, and nothing kept for the next call.
+func TestSharesNeedTheVM(t *testing.T) {
+	se := newStartEnv(t)
+	os.WriteFile(se.state.Path("volumes"), []byte(se.home+"/vol:~/vol\n"), 0o644)
+	os.MkdirAll(se.home+"/vol", 0o755)
+	s := &start{app: se.app, ctx: context.Background(), name: "gone-00000000", dir: se.proj}
+	if _, _, err := s.shares(true); err == nil || s.built != nil || !strings.Contains(se.stderr.String(), "could not read the config of VM 'gone-00000000'") {
+		t.Errorf("no VM: %v %+v %s", err, s.built, se.out())
+	}
+	se.fake.VMs["gone-00000000"] = &vm.Instance{Name: "gone-00000000", Home: "/home/me.guest"}
+	if ms, _, err := s.shares(true); err != nil || len(ms) != 2 || ms[1].MountPoint != "/home/me.guest/vol" {
+		t.Errorf("VM there: %v %+v", err, ms)
 	}
 }
 

@@ -275,7 +275,12 @@ func unique(s []string) []string {
 // Read-only: nothing is staged.
 func (d *doctor) volumes(dir string, inst *vm.Instance) {
 	e := d.e
-	if _, err := os.Stat(e.state.Path("volumes")); err != nil {
+	// No file is an empty list: the VM may still have what an earlier one
+	// gave it. One that cannot be read says nothing of what is asked.
+	if f, err := os.Open(e.state.Path("volumes")); err == nil {
+		f.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		d.line("warn", "volumes: "+err.Error())
 		return
 	}
 	home := ""
@@ -298,10 +303,16 @@ func (d *doctor) volumes(dir string, inst *vm.Instance) {
 			bound[f[0]+"|"+f[3]] = true
 		}
 	}
+	// Each share's mode, by folder and place. A VM started with --readonly
+	// has every share read-only, its project's too: rw entries are ro there.
 	shared := map[string]bool{}
+	readonly := false
 	if inst != nil {
 		for _, m := range inst.Mounts {
-			shared[m.Location+"|"+m.MountPoint] = true
+			shared[m.Location+"|"+m.MountPoint] = m.Writable
+			if m.Location == dir {
+				readonly = !m.Writable
+			}
 		}
 	}
 	wanted := map[string]bool{}
@@ -315,18 +326,26 @@ func (d *doctor) volumes(dir string, inst *vm.Instance) {
 		}
 		key := en.Src + "|" + at
 		wanted[key] = true
-		have := shared[key]
-		if isFile(en.Src) {
+		writable, have := shared[key]
+		file := isFile(en.Src)
+		if file {
 			have = bound[key]
 		}
-		msg := fmt.Sprintf("volume: %s at %s (%s)", en.Src, at, en.Mode)
+		mode := en.Mode
+		if readonly {
+			mode = "ro"
+		}
+		msg := fmt.Sprintf("volume: %s at %s (%s)", en.Src, at, mode)
 		switch {
 		case inst == nil:
 			d.line("info", msg+", from the VM's first start")
-		case have:
-			d.line("ok", msg)
-		default:
+		case !have:
 			d.line("warn", msg+": not in the VM yet", "It is mounted when the VM next starts: 'agent-vm stop', then run again.")
+		case !file && writable != (mode == "rw"):
+			now := map[bool]string{true: "rw", false: "ro"}[writable]
+			d.line("warn", msg+": "+now+" in the VM", "It changes when the VM next starts: 'agent-vm stop', then run again.")
+		default:
+			d.line("ok", msg)
 		}
 	}
 	if inst == nil {
