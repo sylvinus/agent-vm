@@ -331,10 +331,15 @@ func (d *doctor) volumes(dir string, inst *vm.Instance) {
 			}
 			at = paths.Guest(p)
 		}
+		file := isFile(en.Src)
+		// What Build skips, as it says it.
+		if file && en.Mode == "rw" {
+			d.line("warn", fmt.Sprintf("volumes: Mount entry '%s' (from ~/.agent-vm/volumes) requests rw on a file; only directories support rw. Mount the parent directory instead. Skipping.", en.Line))
+			continue
+		}
 		key := en.Src + "|" + at
 		wanted[key] = true
 		writable, have := shared[key]
-		file := isFile(en.Src)
 		if file {
 			have = bound[key]
 		}

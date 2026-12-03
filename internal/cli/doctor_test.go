@@ -72,12 +72,14 @@ func TestDoctorVolumes(t *testing.T) {
 		t.Errorf("--readonly:\n%s", o)
 	}
 
-	// A destination start refuses: said once, not waiting for a restart.
-	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/.f\n"+vol+":~/other:rw\n"+vol+":sub/../x\n"), 0o644)
+	// What start refuses: said once, not waiting for a restart. A file rw
+	// is refused whatever the VM's mode (here --readonly).
+	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/.f\n"+vol+":~/other:rw\n"+vol+":sub/../x\n"+file+":~/.g:rw\n"), 0o644)
 	o = out()
-	has(o, "  warn  volumes: Mount destination 'sub/../x' (from ~/.agent-vm/volumes) goes out of the project with '..', skipping.")
-	if strings.Contains(o, "x (ro): not in the VM yet") {
-		t.Errorf("refused destination said as waiting:\n%s", o)
+	has(o, "  warn  volumes: Mount destination 'sub/../x' (from ~/.agent-vm/volumes) goes out of the project with '..', skipping.",
+		"  warn  volumes: Mount entry '"+file+":~/.g:rw' (from ~/.agent-vm/volumes) requests rw on a file")
+	if strings.Contains(o, "x (ro): not in the VM yet") || strings.Contains(o, ".g (ro)") || strings.Contains(o, ".g (rw)") {
+		t.Errorf("refused entry said as waiting:\n%s", o)
 	}
 
 	// The file removed: an empty list, what the VM keeps said.

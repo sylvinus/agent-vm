@@ -137,10 +137,12 @@ func CleanStaging(stateDir, vmName string, files []FileMount) error {
 	for _, f := range files {
 		keep[filepath.Base(filepath.Dir(f.Staging))] = filepath.Base(f.Staging)
 	}
-	dirs, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
+	// Only no folder at all is nothing staged: Windows reports a file read as
+	// a folder as not existing too.
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	dirs, err := os.ReadDir(root)
 	errs := []error{err}
 	for _, d := range dirs {
 		name, used := keep[d.Name()]
