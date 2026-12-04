@@ -234,7 +234,7 @@ func (e *app) installCmd(ctx context.Context, args []string) int {
 	if b, err := e.readOnlyBackend(); err == nil {
 		if base, err := b.Get(ctx, vmname.Template); err == nil && base != nil {
 			if _, err := os.Stat(e.state.Path(state.BaseVersion)); err == nil {
-				fmt.Fprintln(w, "Next:  cd your-project && agent-vm claude   # or opencode, codex, vibe, pi")
+				fmt.Fprintln(w, "Next:  cd your-project && agent-vm claude   # or opencode, codex, vibe, pi, antigravity")
 				return 0
 			}
 		}

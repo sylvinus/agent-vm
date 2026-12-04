@@ -1116,3 +1116,22 @@ func TestHerdrCmd(t *testing.T) {
 		t.Errorf("herdr ran %q, interactive %v", last.Args, last.Interactive)
 	}
 }
+
+// `agent-vm antigravity`, or `agy`, runs agy unattended in a terminal.
+func TestAntigravityCmd(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	var last vm.ShellOpts
+	se.fake.ShellFunc = func(n string, o vm.ShellOpts) int {
+		last = o
+		return se.g.shell(n, o)
+	}
+	for _, cmd := range []string{"antigravity", "agy"} {
+		if code := se.run(cmd, "-c"); code != 0 {
+			t.Fatalf("%s: %d %s", cmd, code, se.out())
+		}
+		if got := strings.Join(last.Args[len(last.Args)-3:], " "); got != "agy --dangerously-skip-permissions -c" || !last.Interactive {
+			t.Errorf("%s ran %q, interactive %v", cmd, last.Args, last.Interactive)
+		}
+	}
+}

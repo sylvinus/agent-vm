@@ -30,9 +30,10 @@ apt_get() {
 
 # Component toggles. The host wizard prepends `export` lines for these before
 # piping the script in. Members of the default install set (everything except
-# Ruby/Rust/Go/Pi/Herdr/Playwright MCP/code-server and its extensions) default
-# to 1 so running this script standalone (without the wizard) produces the
-# same install you'd get from `agent-vm setup --preinstall=default`.
+# Ruby/Rust/Go/Pi/Antigravity/Herdr/Playwright MCP/code-server and its
+# extensions) default to 1 so running this script standalone (without the
+# wizard) produces the same install you'd get from
+# `agent-vm setup --preinstall=default`.
 INSTALL_PYTHON="${AGENT_VM_INSTALL_PYTHON:-1}"
 INSTALL_NODE="${AGENT_VM_INSTALL_NODE:-1}"
 INSTALL_RUBY="${AGENT_VM_INSTALL_RUBY:-0}"
@@ -47,6 +48,7 @@ INSTALL_OPENCODE="${AGENT_VM_INSTALL_OPENCODE:-1}"
 INSTALL_CODEX="${AGENT_VM_INSTALL_CODEX:-1}"
 INSTALL_VIBE="${AGENT_VM_INSTALL_VIBE:-1}"
 INSTALL_PI="${AGENT_VM_INSTALL_PI:-0}"
+INSTALL_ANTIGRAVITY="${AGENT_VM_INSTALL_ANTIGRAVITY:-0}"
 INSTALL_CODE_SERVER="${AGENT_VM_INSTALL_CODE_SERVER:-0}"
 # Each agent's code-server extension, which brings its own copy of the agent.
 INSTALL_CODE_CLAUDE="${AGENT_VM_INSTALL_CODE_CLAUDE:-0}"
@@ -312,6 +314,13 @@ if [[ "$INSTALL_PI" == "1" ]]; then
 }
 JSON
   fi
+fi
+
+if [[ "$INSTALL_ANTIGRAVITY" == "1" ]]; then
+  # `agy`, in ~/.local/bin. With no keyring in the VM, it keeps its Google
+  # sign-in in a file.
+  echo "Installing Antigravity CLI..."
+  curl -fsSL https://antigravity.google/cli/install.sh | bash
 fi
 
 if [[ "$INSTALL_HERDR" == "1" ]]; then
@@ -602,13 +611,30 @@ configure_mcp() {
       } >> "$config"
     fi
   fi
+
+  if [[ "$INSTALL_ANTIGRAVITY" == "1" ]]; then
+    # Claude's format, in its own file.
+    echo "Configuring $name MCP server for Antigravity..."
+    mkdir -p "$HOME/.gemini/config"
+    local config="$HOME/.gemini/config/mcp_config.json"
+    # agy makes the file empty.
+    [ -s "$config" ] || echo '{}' > "$config"
+    if ! { jq --arg n "$name" --arg c "$cmd" --argjson a "$args_json" \
+             '.mcpServers[$n] = {"command": $c, "args": $a}' \
+             "$config" > "$config.tmp" && mv "$config.tmp" "$config"; }; then
+      rm -f "$config.tmp"
+      echo "Error: failed to write '$name' into $config" >&2
+      return 1
+    fi
+  fi
 }
 
 # True when at least one agent is installed: nothing to configure otherwise,
 # and no reason to print a "skipping" notice either.
 any_agent_installed() {
   [[ "$HAS_CLAUDE" == "1" || "$HAS_OPENCODE" == "1" \
-     || "$HAS_CODEX" == "1" || "$HAS_VIBE" == "1" ]]
+     || "$HAS_CODEX" == "1" || "$HAS_VIBE" == "1" \
+     || "$INSTALL_ANTIGRAVITY" == "1" ]]
 }
 
 # Chrome DevTools MCP runs via `npx` and drives the Chromium installed above,
@@ -656,6 +682,10 @@ if [[ "$INSTALL_HERDR" == "1" ]]; then
   if [[ "$INSTALL_PI" == "1" && "$INSTALL_NODE" == "1" ]]; then
     mkdir -p "$HOME/.pi/agent"
     herdr_integrations+=" pi"
+  fi
+  if [[ "$INSTALL_ANTIGRAVITY" == "1" ]]; then
+    mkdir -p "$HOME/.gemini/config"
+    herdr_integrations+=" antigravity-cli"
   fi
   for a in $herdr_integrations; do
     echo "Installing Herdr's $a integration..."

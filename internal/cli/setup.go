@@ -26,8 +26,9 @@ const setupHelp = `Usage: agent-vm setup [options]
 
 Create a base VM template with dev tools and agents pre-installed. Runs an
 interactive wizard by default; the first prompt offers a "default install"
-(everything except the opt-in Ruby, Rust, Go, Pi, Herdr, Playwright MCP,
-code-server and its extensions). Answer 'n' for per-component prompts. Pass
+(everything except the opt-in Ruby, Rust, Go, Pi, Antigravity, Herdr,
+Playwright MCP, code-server and its extensions). Answer 'n' for
+per-component prompts. Pass
 --preinstall=... to skip the wizard and pick a specific subset
 non-interactively. When no terminal can be asked on (no controlling
 terminal, or stderr redirected, as in CI), the wizard is skipped
@@ -41,15 +42,18 @@ Options:
                       VM image (skips the wizard). Anything not listed is
                       skipped. Use:
                         'default' for the default set
-                                  (everything except Ruby, Rust, Go, Pi, Herdr,
-                                  mcp-playwright, code-server, code-*),
+                                  (everything except Ruby, Rust, Go, Pi,
+                                  Antigravity, Herdr, mcp-playwright,
+                                  code-server, code-*),
                         'all' for everything,
                         'none' for nothing.
                       Available names:
                         python, node, ruby, rust, golang, docker, chromium,
-                        gh, herdr, claude, opencode, codex, vibe, pi, mcp-chrome,
-                        mcp-playwright, code-server, code-claude,
-                        code-opencode, code-codex, code-vibe
+                        gh, herdr, claude, opencode, codex, vibe, pi,
+                        antigravity, mcp-chrome, mcp-playwright, code-server,
+                        code-claude, code-opencode, code-codex, code-vibe
+                      'antigravity' is Google's Antigravity CLI, for
+                      'agent-vm antigravity'.
                       'code-server' is VS Code in the browser, for
                       'agent-vm code', with GitHub Copilot turned off.
                       'herdr' is a terminal workspace manager for agents;
@@ -86,12 +90,12 @@ Options:
 // The software of the base, as agent-vm.setup.sh names it
 // (AGENT_VM_INSTALL_<NAME>).
 var software = []string{"python", "node", "ruby", "rust", "golang", "docker", "chromium", "gh", "herdr", "claude", "opencode", "codex", "vibe", "pi",
-	"code-server", "code-claude", "code-opencode", "code-codex", "code-vibe", "mcp-chrome", "mcp-playwright"}
+	"antigravity", "code-server", "code-claude", "code-opencode", "code-codex", "code-vibe", "mcp-chrome", "mcp-playwright"}
 
 // The default set. Opt-in: Ruby, Rust, Go, Pi (released several times a
-// week), Herdr, Playwright MCP (a second browser-driving server, whose tools cost
-// context in every agent), and code-server with its extensions (an editor
-// most use on the host).
+// week), Antigravity (a 270 MB binary), Herdr, Playwright MCP (a second
+// browser-driving server, whose tools cost context in every agent), and
+// code-server with its extensions (an editor most use on the host).
 var defaultSoftware = []string{"python", "node", "docker", "chromium", "gh", "claude", "opencode", "codex", "vibe", "mcp-chrome"}
 
 // skipPrereqs is for tests, on hosts without KVM.
@@ -113,7 +117,7 @@ func (in install) nodeNeededBy() string {
 		return "Codex CLI requires npm"
 	case in["pi"]:
 		return "Pi requires npm"
-	case in["chromium"] && in["mcp-chrome"] && (in["claude"] || in["opencode"] || in["vibe"] || in["code-claude"] || in["code-codex"] || in["code-vibe"]):
+	case in["chromium"] && in["mcp-chrome"] && (in["claude"] || in["opencode"] || in["vibe"] || in["antigravity"] || in["code-claude"] || in["code-codex"] || in["code-vibe"]):
 		return "Chrome DevTools MCP uses npx"
 	}
 	return ""
@@ -296,7 +300,8 @@ func (e *app) wizard(in install, disk, memory, cpus int, memorySeen bool) (int, 
 		"  Agents:   Claude Code, OpenCode, Codex CLI, Mistral Vibe\n"+
 		"  Tools:    Python, Node.js, Docker, Chromium, gh,\n"+
 		"            Chrome DevTools MCP\n"+
-		"  Skip:     Pi, Herdr, Ruby, Rust, Go, Playwright MCP, code-server\n\n")
+		"  Skip:     Pi, Antigravity, Herdr, Ruby, Rust, Go, Playwright MCP,\n"+
+		"            code-server\n\n")
 	if !yn("Use this default", true) {
 		fmt.Fprint(w, "\nAI coding agents\n────────────────\n")
 		in["claude"] = yn("Claude Code", true)
@@ -304,6 +309,7 @@ func (e *app) wizard(in install, disk, memory, cpus int, memorySeen bool) (int, 
 		in["codex"] = yn("Codex CLI", true)
 		in["vibe"] = yn("Mistral Vibe", true)
 		in["pi"] = yn("Pi", false)
+		in["antigravity"] = yn("Antigravity CLI (Google)", false)
 		fmt.Fprint(w, "\nEditor\n──────\n")
 		in["code-server"] = yn("code-server (VS Code in the browser, for 'agent-vm code')", false)
 		e.askCodeExtensions(in)
@@ -507,7 +513,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 	}
 
 	fmt.Fprint(e.io.Stdout, "\nBase VM ready. Try one of these in any project directory:\n  agent-vm shell\n")
-	for _, a := range []string{"claude", "opencode", "codex", "vibe", "pi"} {
+	for _, a := range []string{"claude", "opencode", "codex", "vibe", "pi", "antigravity"} {
 		if in[a] {
 			fmt.Fprintf(e.io.Stdout, "  agent-vm %s\n", a)
 		}

@@ -173,7 +173,7 @@ export const fr: Dictionary = {
       {
         title: 'Lancer un agent',
         body: 'Les arguments supplémentaires sont transmis tels quels à l\'agent : tout ce que sa CLI accepte fonctionne ici.',
-        code: 'agent-vm opencode                        # OpenCode\nagent-vm claude                          # Claude Code\nagent-vm codex                           # Codex CLI\nagent-vm vibe                            # Mistral Vibe\nagent-vm pi                              # Pi\n\nagent-vm claude -p "corrige les erreurs de lint"\nagent-vm opencode run "mets à jour le changelog"',
+        code: 'agent-vm opencode                        # OpenCode\nagent-vm claude                          # Claude Code\nagent-vm codex                           # Codex CLI\nagent-vm vibe                            # Mistral Vibe\nagent-vm pi                              # Pi\nagent-vm antigravity                     # Antigravity CLI (ou : agent-vm agy)\n\nagent-vm claude -p "corrige les erreurs de lint"\nagent-vm opencode run "mets à jour le changelog"',
       },
       {
         title: 'Accéder au serveur de dev',
@@ -233,6 +233,7 @@ export const fr: Dictionary = {
           ['codex [args]', 'Lance Codex CLI avec `--dangerously-bypass-approvals-and-sandbox`.'],
           ['vibe [args]', 'Lance Mistral Vibe avec `--agent auto-approve`.'],
           ['pi [args]', 'Lance Pi, qui ne demande aucune permission.'],
+          ['antigravity, agy [args]', 'Lance Antigravity CLI de Google avec `--dangerously-skip-permissions`.'],
           ['herdr [args]', 'Lance Herdr, un gestionnaire d\'espaces de travail en terminal pour les agents.'],
         ],
       },
@@ -275,7 +276,7 @@ export const fr: Dictionary = {
       },
     ],
     optionsTitle: 'Options de VM',
-    optionsNote: 'Pour `claude`, `opencode`, `codex`, `vibe`, `pi`, `herdr`, `shell`, `run` et `code`, à placer avant la commande ou juste après son nom. Tout ce qui suit appartient à la commande : dans `agent-vm run docker run --rm x`, `--rm` est l\'option de docker.',
+    optionsNote: 'Pour `claude`, `opencode`, `codex`, `vibe`, `pi`, `antigravity`, `herdr`, `shell`, `run` et `code`, à placer avant la commande ou juste après son nom. Tout ce qui suit appartient à la commande : dans `agent-vm run docker run --rm x`, `--rm` est l\'option de docker.',
     optionsHeaders: ['Option', 'Rôle', 'Défaut'],
     options: [
       ['--disk GB', 'Taille du disque. Peut grandir, jamais rétrécir.', 'celle de l\'image (10)'],
@@ -409,6 +410,8 @@ export const fr: Dictionary = {
             paras: [
               'Claude Code reçoit aussi le mode sans confirmation par des réglages gérés, car il perd l\'option quand il se relance lui-même ([#72479](https://github.com/anthropics/claude-code/issues/72479)). Pour Pi, setup règle `defaultProjectTrust: "always"`.',
               'Connecte-toi dans la VM (`claude login`, `gh auth login`) : la connexion reste dans cette VM. Monter tes identifiants de l\'hôte les donnerait à tout ce qui y tourne.',
+              'Antigravity CLI se connecte avec Google : il affiche une URL à ouvrir sur ta machine, et le code à recoller. La VM n\'a pas de trousseau, il garde donc la connexion dans un fichier de la VM.',
+              'Avec Herdr dans l\'image, setup installe ses intégrations pour Claude Code, OpenCode, Pi et Antigravity CLI : Herdr reprend leurs sessions après un redémarrage de son serveur, et OpenCode et Pi lui signalent leur état. Codex n\'en a pas : il demanderait de valider le hook dans chaque VM. Le serveur de Herdr garde l\'environnement de son démarrage : après `agent-vm env unset`, lance `agent-vm herdr server stop` (qui arrête aussi ses panneaux) pour que les nouveaux panneaux perdent la valeur.',
               'Un terminal en couleurs 24 bits qui ne définit pas `COLORTERM` (Terminal.app sous macOS 26) a besoin de `export COLORTERM=truecolor`.',
             ],
             list: [],
@@ -417,7 +420,7 @@ export const fr: Dictionary = {
           {
             title: 'Serveurs MCP',
             paras: [
-              'Playwright MCP utilise le Chromium de la VM et ne télécharge aucun navigateur. Pour un autre moteur, modifie son entrée (retire `--executable-path`, ajoute `--browser firefox`) et lance `npx playwright install firefox`. Ajoute tes propres serveurs à `mcpServers` dans `~/.claude.json`, depuis `~/.agent-vm/setup.sh` ou dans une VM.',
+              'Playwright MCP utilise le Chromium de la VM et ne télécharge aucun navigateur. Pour un autre moteur, modifie son entrée (retire `--executable-path`, ajoute `--browser firefox`) et lance `npx playwright install firefox`. Ajoute tes propres serveurs à `mcpServers` dans `~/.claude.json` (pour Antigravity CLI, `~/.gemini/config/mcp_config.json`, même format), depuis `~/.agent-vm/setup.sh` ou dans une VM.',
             ],
             list: [],
             code: '{\n  "mcpServers": {\n    "postgres": {\n      "command": "npx",\n      "args": [\n        "-y",\n        "@modelcontextprotocol/server-postgres",\n        "postgresql://localhost:5432/mydb"\n      ]\n    }\n  }\n}',
@@ -680,6 +683,7 @@ export const fr: Dictionary = {
       ['Conteneurs', 'Docker Engine, Docker Compose', 'docker', 'oui'],
       ['Agents IA', 'Claude Code, OpenCode, Codex CLI, Mistral Vibe', 'claude, opencode, codex, vibe', 'oui'],
       ['Agents IA', 'Pi', 'pi', 'non'],
+      ['Agents IA', 'Antigravity CLI (Google)', 'antigravity', 'non'],
       ['Espaces de travail en terminal', 'Herdr (lancer avec `agent-vm herdr`)', 'herdr', 'non'],
       ['MCP', 'Chrome DevTools MCP, câblé dans chaque agent installé sauf Pi (pas de support MCP)', 'mcp-chrome', 'oui'],
       ['MCP', 'Playwright MCP, réutilisant le même Chromium', 'mcp-playwright', 'non'],
@@ -802,6 +806,8 @@ export const fr: Dictionary = {
           { name: 'Codex CLI', note: 'OpenAI.', href: 'https://github.com/openai/codex' },
           { name: 'Mistral Vibe', note: 'Mistral AI.', href: 'https://docs.mistral.ai/vibe/code/cli/install-setup' },
           { name: 'Pi', note: 'Harnais open source minimaliste.', href: 'https://pi.dev' },
+          { name: 'Antigravity CLI', note: 'Google.', href: 'https://antigravity.google/product/antigravity-cli/' },
+          { name: 'Herdr', note: 'Espaces de travail en terminal pour les agents.', href: 'https://github.com/herdrdev/herdr' },
         ],
       },
       {

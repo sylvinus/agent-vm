@@ -10,6 +10,11 @@
   and Pi: OpenCode and Pi report their state to it, and it can resume their
   sessions after its server restarts. Codex is left out: it would skip the
   hook, and warn on each start, until trusted in its `/hooks`, in each VM.
+- `agent-vm antigravity` (or `agent-vm agy`) runs Google's Antigravity CLI,
+  opt-in at setup (`antigravity` in `--preinstall`, or in the wizard), with
+  `--dangerously-skip-permissions`. The MCP servers are wired into it, and
+  Herdr's integration when Herdr is there. Its Google sign-in is kept in a
+  file in the VM, which has no keyring.
 - `agent-vm doctor` lists the entries of `~/.agent-vm/volumes` for the
   project, says which the VM does not have yet and which it still has without
   an entry, and why a line is skipped.

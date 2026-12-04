@@ -136,7 +136,8 @@ var agents = map[string]struct {
 	"codex":    {[]string{"codex", "--dangerously-bypass-approvals-and-sandbox"}, false},
 	"vibe":     {[]string{"vibe", "--agent", "auto-approve"}, true},
 	// No permission prompts: it runs every tool as asked.
-	"pi": {[]string{"pi"}, true},
+	"pi":          {[]string{"pi"}, true},
+	"antigravity": {[]string{"agy", "--dangerously-skip-permissions"}, true},
 	// Not an agent: a terminal workspace manager to run them in.
 	"herdr": {[]string{"herdr"}, true},
 }

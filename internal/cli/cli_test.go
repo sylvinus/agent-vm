@@ -60,8 +60,8 @@ func TestMainBash(t *testing.T) {
 		got := run(t, args...)
 		want.Stderr = update.ReplaceAllString(want.Stderr, "  Update it:")
 		got.Stderr = update.ReplaceAllString(got.Stderr, "  Update it:")
-		// herdr is new.
-		got.Stderr = strings.Replace(got.Stderr, " pi, herdr, shell,", " pi, shell,", 1)
+		// antigravity and herdr are new.
+		got.Stderr = strings.Replace(got.Stderr, " pi, antigravity, herdr, shell,", " pi, shell,", 1)
 		// 0.3's names drop 0.2's prefix. The hash is of the folder bash had
 		// (TestNameBash compares hashes).
 		if args[0] == "name" {
@@ -92,9 +92,11 @@ func TestHelp(t *testing.T) {
 		s = strings.Replace(s, "agent-vm rm agent-vm-old-name-1a2b3c4d     ", "agent-vm rm old-name-1a2b3c4d              ", 1)
 		// code-opencode is new.
 		s = strings.Replace(s, "(or code-opencode, code-codex", "(or code-codex", 1)
-		// herdr is new.
-		s = strings.Replace(s, " pi, herdr, shell,", " pi, shell,", 1)
+		// antigravity and herdr are new.
+		s = strings.Replace(s, " pi, antigravity, herdr, shell,", " pi, shell,", 1)
 		for _, cut := range []string{
+			"  antigravity, agy [args]\n                     Run Google's Antigravity CLI in the VM for the current\n                     directory (opt-in at setup:\n                     --preinstall=default,antigravity)\n",
+			"  agent-vm antigravity                       # Run Antigravity CLI in a VM\n",
 			"  herdr [args]       Run Herdr, a terminal workspace manager for agents, in\n                     the VM for the current directory (opt-in at setup:\n                     --preinstall=default,herdr)\n",
 			"  agent-vm herdr                             # Run Herdr in a VM\n",
 		} {

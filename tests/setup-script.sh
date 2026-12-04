@@ -115,6 +115,11 @@ has() { ( INSTALL_CLAUDE="$1" INSTALL_CODE_CLAUDE="$2" INSTALL_OPENCODE="$3" INS
           eval "$has_block"; echo "$HAS_CLAUDE$HAS_OPENCODE$HAS_CODEX$HAS_VIBE" ); }
 check "setup: the agents' config, for a command or an extension" \
   "$(has 1 0 0 0 0 0 0 0) $(has 0 1 0 0 0 0 0 0) $(has 0 0 1 0 0 0 0 0) $(has 0 0 0 1 0 0 0 0) $(has 0 0 0 0 1 0 0 0) $(has 0 0 0 0 0 1 0 0) $(has 0 0 0 0 0 0 1 1) $(has 0 0 0 0 0 0 0 0)" "1000 1000 0100 0100 0010 0010 0001 0000"
+# Whether the MCP servers are wired at all.
+any_agent_fn="$(awk '/^any_agent_installed\(\) \{/,/^\}/' "$SETUP_SH")"
+any_agent() { ( HAS_CLAUDE=0 HAS_OPENCODE=0 HAS_CODEX=0 HAS_VIBE=0 INSTALL_ANTIGRAVITY="$1"
+                eval "$any_agent_fn"; any_agent_installed && echo yes || echo no ); }
+check "setup: Antigravity alone gets the MCP servers" "$(any_agent 1) $(any_agent 0)" "yes no"
 
 # =============================================================================
 section "MCP config writer"
@@ -124,11 +129,13 @@ section "MCP config writer"
 if ! command -v jq >/dev/null 2>&1; then
   printf '  skip configure_mcp tests (jq not installed)\n'
 else
-  MCPHOME="$SB/mcp"; mkdir -p "$MCPHOME"
+  MCPHOME="$SB/mcp"; mkdir -p "$MCPHOME/.gemini/config"
+  # The empty file agy makes on its first run.
+  : > "$MCPHOME/.gemini/config/mcp_config.json"
   (
     HOME="$MCPHOME"
     eval "$(awk '/^configure_mcp\(\) \{/,/^\}/' "$SETUP_SH")"
-    HAS_CLAUDE=1 HAS_OPENCODE=1 HAS_VIBE=1 HAS_CODEX=1
+    HAS_CLAUDE=1 HAS_OPENCODE=1 HAS_VIBE=1 HAS_CODEX=1 INSTALL_ANTIGRAVITY=1
     for _ in 1 2; do   # twice: the writer must be idempotent
       configure_mcp chrome-devtools npx -y chrome-devtools-mcp@latest --headless=true
       configure_mcp playwright env PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npx -y @playwright/mcp@latest
@@ -144,6 +151,11 @@ else
     "$(jq -r '.mcp.playwright.command[1]' "$oc")" "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1"
   check "claude: two servers" \
     "$(jq '.mcpServers | length' "$MCPHOME/.claude.json")" "2"
+  agy_mcp="$MCPHOME/.gemini/config/mcp_config.json"
+  check "antigravity: two servers, in an empty file" "$(jq '.mcpServers | length' "$agy_mcp")" "2"
+  check "antigravity: command and arguments" \
+    "$(jq -c '.mcpServers["chrome-devtools"]' "$agy_mcp")" \
+    '{"command":"npx","args":["-y","chrome-devtools-mcp@latest","--headless=true"]}'
   check "codex: no duplicate table after two runs" \
     "$(grep -cF '[mcp_servers.playwright]' "$MCPHOME/.codex/config.toml")" "1"
   check "vibe: no duplicate entry after two runs" \
@@ -230,10 +242,35 @@ for herdr_failure in download installer version; do
 done
 
 # =============================================================================
+section "Antigravity install block"
+# =============================================================================
+agy_block="$(awk '/^if \[\[ "\$INSTALL_ANTIGRAVITY" == "1" \]\]; then/{on=1} on{print} on&&/^fi$/{exit}' "$SETUP_SH")"
+mkdir -p "$SB/agy-bin"
+cat > "$SB/agy-bin/curl" <<'CURL'
+#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/curl.log"
+echo 'echo installed > "$HOME/installed"'
+CURL
+chmod +x "$SB/agy-bin/curl"
+run_agy_block() {
+  mkdir -p "$SB/agy-$1"
+  { printf '%s\n' "$agy_block"; echo 'echo after > "$HOME/after"'; } |
+    env HOME="$SB/agy-$1" PATH="$SB/agy-bin:$PATH" INSTALL_ANTIGRAVITY="$2" \
+      bash -euo pipefail >"$SB/agy-$1.log" 2>&1
+}
+run_agy_block on 1
+check "antigravity: official installer" "$(cat "$SB/agy-on/curl.log" 2>/dev/null)" \
+  "-fsSL https://antigravity.google/cli/install.sh"
+check "antigravity: installer run" "$(cat "$SB/agy-on/installed" 2>/dev/null)" "installed"
+check "antigravity: remaining provisioning commands run" "$(cat "$SB/agy-on/after" 2>/dev/null)" "after"
+run_agy_block off 0
+check "antigravity: skipped when not chosen" "$(test -e "$SB/agy-off/curl.log" && echo ran)" ""
+
+# =============================================================================
 section "Herdr integrations block"
 # =============================================================================
 herdr_int_block="$(awk '/^# Herdr.s integrations/{on=1} on{print} on&&/^fi$/{exit}' "$SETUP_SH")"
-# run_herdr_int <case> <INSTALL_HERDR> <HAS_CLAUDE> <HAS_OPENCODE> <HAS_CODEX> <INSTALL_PI> [failing integration]
+# run_herdr_int <case> <INSTALL_HERDR> <HAS_CLAUDE> <HAS_OPENCODE> <HAS_CODEX> <INSTALL_PI> <INSTALL_ANTIGRAVITY> [failing integration]
 run_herdr_int() {
   local h="$SB/herdr-int-$1"
   mkdir -p "$h/.local/bin"
@@ -246,27 +283,28 @@ BIN
   chmod +x "$h/.local/bin/herdr"
   { printf '%s\n' "$herdr_int_block"; echo 'echo after > "$HOME/after"'; } |
     env HOME="$h" INSTALL_HERDR="$2" HAS_CLAUDE="$3" HAS_OPENCODE="$4" HAS_CODEX="$5" \
-      INSTALL_PI="$6" INSTALL_NODE=1 HERDR_TEST_FAIL="${7:-}" bash -euo pipefail >"$h.log" 2>&1
+      INSTALL_PI="$6" INSTALL_ANTIGRAVITY="$7" INSTALL_NODE=1 HERDR_TEST_FAIL="${8:-}" \
+      bash -euo pipefail >"$h.log" 2>&1
 }
-run_herdr_int all 1 1 1 1 1
+run_herdr_int all 1 1 1 1 1 1
 check "herdr integrations: succeed" "$?" "0"
 check "herdr integrations: remaining provisioning commands run" "$(cat "$SB/herdr-int-all/after" 2>/dev/null)" "after"
 check "herdr integrations: each installed agent but Codex" "$(cat "$SB/herdr-int-all/herdr.log" 2>/dev/null | tr '\n' ,)" \
-  "integration install claude,integration install opencode,integration install pi,"
+  "integration install claude,integration install opencode,integration install pi,integration install antigravity-cli,"
 check "herdr integrations: config dirs made" \
-  "$(cd "$SB/herdr-int-all" && test -d .claude && test -d .config/opencode && test -d .pi/agent && echo yes)" "yes"
-run_herdr_int some 1 0 1 1 0
+  "$(cd "$SB/herdr-int-all" && test -d .claude && test -d .config/opencode && test -d .pi/agent && test -d .gemini/config && echo yes)" "yes"
+run_herdr_int some 1 0 1 1 0 0
 check "herdr integrations: only the installed agents" "$(cat "$SB/herdr-int-some/herdr.log" 2>/dev/null)" \
   "integration install opencode"
-run_herdr_int none 1 0 0 1 0
+run_herdr_int none 1 0 0 1 0 0
 check "herdr integrations: none to install" "$?" "0"
 check "herdr integrations: none run" "$(test -e "$SB/herdr-int-none/herdr.log" && echo ran)" ""
-run_herdr_int off 0 1 1 1 1
+run_herdr_int off 0 1 1 1 1 1
 check "herdr integrations: skipped without Herdr" "$(test -e "$SB/herdr-int-off/herdr.log" && echo ran)" ""
-run_herdr_int fail 1 1 1 0 1 opencode
+run_herdr_int fail 1 1 1 0 1 1 opencode
 check "herdr integrations: a failure is not fatal" "$(cat "$SB/herdr-int-fail/after" 2>/dev/null)" "after"
 check "herdr integrations: the others still installed" "$(cat "$SB/herdr-int-fail/herdr.log" 2>/dev/null | tr '\n' ,)" \
-  "integration install claude,integration install opencode,integration install pi,"
+  "integration install claude,integration install opencode,integration install pi,integration install antigravity-cli,"
 check "herdr integrations: a failure is said" "$(grep -c "Herdr's opencode integration failed" "$SB/herdr-int-fail.log")" "1"
 
 # =============================================================================
@@ -370,7 +408,7 @@ $(awk '/^configure_mcp\(\) \{/,/^\}/' "$SETUP_SH")"
     mkdir -p "$1/.config/code-server"; echo "password: from-the-base" > "$1/.config/code-server/config.yaml"
     ( set -e
       HOME="$1"; INSTALL_CODE_SERVER=1 INSTALL_CODE_CLAUDE="$2" INSTALL_CODE_OPENCODE="$3" INSTALL_CODE_CODEX="$4" INSTALL_CODE_VIBE="$5"
-      HAS_CLAUDE="$2" HAS_OPENCODE="$3" HAS_CODEX="$4" HAS_VIBE="$5"
+      HAS_CLAUDE="$2" HAS_OPENCODE="$3" HAS_CODEX="$4" HAS_VIBE="$5" INSTALL_ANTIGRAVITY=0
       curl() { echo "curl $*" >> "$HOME/calls.log"; }
       code-server() { echo "code-server $*" >> "$HOME/calls.log"; }
       code_server_schemas() { echo "schemas $*" >> "$HOME/calls.log"; mkdir -p "$(dirname "$2")"; echo '{"json.schemas":[]}' > "$2"; }

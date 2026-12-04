@@ -2,7 +2,7 @@
 
 Run AI coding agents in a disposable Linux VM per project, with permissions bypassed. The VM gets your project directory and nothing else of yours: no SSH keys, no browser sessions, no rest of your disk.
 
-One binary with [Lima](https://lima-vm.io/) built in. Ships dev tools, Docker, headless Chromium with [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp), and [Claude Code](https://claude.ai/code), [OpenCode](https://github.com/anomalyco/opencode), [Codex CLI](https://github.com/openai/codex), [Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/install-setup) and, opt-in, [Pi](https://pi.dev). macOS and Linux; Windows is experimental.
+One binary with [Lima](https://lima-vm.io/) built in. Ships dev tools, Docker, headless Chromium with [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp), and [Claude Code](https://claude.ai/code), [OpenCode](https://github.com/anomalyco/opencode), [Codex CLI](https://github.com/openai/codex), [Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/install-setup) and, opt-in, [Pi](https://pi.dev) and Google's [Antigravity CLI](https://antigravity.google/product/antigravity-cli/) (`--preinstall=default,antigravity`, then `agent-vm antigravity` or `agent-vm agy`). macOS and Linux; Windows is experimental.
 
 **Documentation: [www.agent-vm.org](https://www.agent-vm.org/)** · Chat: [#agent-vm:matrix.org](https://matrix.to/#/#agent-vm:matrix.org)
 
@@ -19,7 +19,7 @@ Or `brew install sylvinus/tap/agent-vm`; on Linux, the `.deb` or `.rpm` of the [
 ```bash
 agent-vm setup                 # build the base template, once
 cd your-project
-agent-vm claude                # or opencode, codex, vibe, pi
+agent-vm claude                # or opencode, codex, vibe, pi, antigravity
 agent-vm shell                 # a shell in this project's VM
 agent-vm run npm test          # one command in it
 agent-vm code                  # VS Code in the browser (setup --preinstall=default,code-claude)
@@ -37,6 +37,8 @@ To manage agents in [Herdr](https://github.com/herdrdev/herdr)'s terminal worksp
 agent-vm setup --preinstall=default,herdr
 agent-vm herdr
 ```
+
+Setup also installs Herdr's integrations for Claude Code, OpenCode, Pi and Antigravity CLI, so it can resume their sessions; OpenCode and Pi report their state to it. Codex has none: it would ask to trust the hook in each VM.
 
 Existing project VMs keep their installed tools. Use `agent-vm --reset herdr` to re-clone one from the new base; this deletes that VM's contents, including its installed tools and credentials, while keeping the shared project directory.
 

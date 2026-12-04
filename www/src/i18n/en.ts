@@ -171,7 +171,7 @@ export const en = {
       {
         title: 'Run an agent',
         body: 'Extra arguments are forwarded to the agent as-is, so anything its own CLI accepts works here.',
-        code: 'agent-vm opencode                        # OpenCode\nagent-vm claude                          # Claude Code\nagent-vm codex                           # Codex CLI\nagent-vm vibe                            # Mistral Vibe\nagent-vm pi                              # Pi\n\nagent-vm claude -p "fix all lint errors"\nagent-vm opencode run "update the changelog"',
+        code: 'agent-vm opencode                        # OpenCode\nagent-vm claude                          # Claude Code\nagent-vm codex                           # Codex CLI\nagent-vm vibe                            # Mistral Vibe\nagent-vm pi                              # Pi\nagent-vm antigravity                     # Antigravity CLI (or: agent-vm agy)\n\nagent-vm claude -p "fix all lint errors"\nagent-vm opencode run "update the changelog"',
       },
       {
         title: 'Reach the dev server',
@@ -231,6 +231,7 @@ export const en = {
           ['codex [args]', 'Run Codex CLI with `--dangerously-bypass-approvals-and-sandbox`.'],
           ['vibe [args]', 'Run Mistral Vibe with `--agent auto-approve`.'],
           ['pi [args]', 'Run Pi, which has no permission prompts.'],
+          ['antigravity, agy [args]', 'Run Google’s Antigravity CLI with `--dangerously-skip-permissions`.'],
           ['herdr [args]', 'Run Herdr, a terminal workspace manager for agents.'],
         ],
       },
@@ -273,7 +274,7 @@ export const en = {
       },
     ],
     optionsTitle: 'VM options',
-    optionsNote: 'For `claude`, `opencode`, `codex`, `vibe`, `pi`, `herdr`, `shell`, `run` and `code`, placed before the command or right after its name. Anything later belongs to the command: in `agent-vm run docker run --rm x`, `--rm` is docker’s.',
+    optionsNote: 'For `claude`, `opencode`, `codex`, `vibe`, `pi`, `antigravity`, `herdr`, `shell`, `run` and `code`, placed before the command or right after its name. Anything later belongs to the command: in `agent-vm run docker run --rm x`, `--rm` is docker’s.',
     optionsHeaders: ['Flag', 'What it does', 'Default'],
     options: [
       ['--disk GB', 'VM disk size. Can grow, never shrink.', 'the template’s (10)'],
@@ -407,6 +408,8 @@ export const en = {
             paras: [
               'Claude Code also gets bypass mode from managed settings, since it drops the flag when it relaunches itself ([#72479](https://github.com/anthropics/claude-code/issues/72479)). For Pi, setup sets `defaultProjectTrust: "always"`.',
               'Log in inside the VM (`claude login`, `gh auth login`): the login stays with that VM. Mounting your host credentials would hand them to everything in it.',
+              'Antigravity CLI signs in with Google: it prints a URL to open on your machine, and the code to paste back. The VM has no keyring, so it keeps the sign-in in a file there.',
+              'With Herdr in the template, setup installs its integrations for Claude Code, OpenCode, Pi and Antigravity CLI: Herdr resumes their sessions after its server restarts, and OpenCode and Pi report their state to it. Codex gets none: it would ask to trust the hook in each VM. Herdr’s server keeps the environment it started with: after `agent-vm env unset`, run `agent-vm herdr server stop` (which stops its panes too) so new panes lose the value.',
               'A 24-bit colour terminal that does not set `COLORTERM` (Terminal.app on macOS 26) needs `export COLORTERM=truecolor`.',
             ],
             list: [],
@@ -415,7 +418,7 @@ export const en = {
           {
             title: 'MCP servers',
             paras: [
-              'Playwright MCP uses the VM’s Chromium and downloads no browser. For another engine, edit its entry (drop `--executable-path`, add `--browser firefox`) and run `npx playwright install firefox`. Add your own servers to `mcpServers` in `~/.claude.json`, from `~/.agent-vm/setup.sh` or inside a VM.',
+              'Playwright MCP uses the VM’s Chromium and downloads no browser. For another engine, edit its entry (drop `--executable-path`, add `--browser firefox`) and run `npx playwright install firefox`. Add your own servers to `mcpServers` in `~/.claude.json` (for Antigravity CLI, `~/.gemini/config/mcp_config.json`, same format), from `~/.agent-vm/setup.sh` or inside a VM.',
             ],
             list: [],
             code: '{\n  "mcpServers": {\n    "postgres": {\n      "command": "npx",\n      "args": [\n        "-y",\n        "@modelcontextprotocol/server-postgres",\n        "postgresql://localhost:5432/mydb"\n      ]\n    }\n  }\n}',
@@ -678,6 +681,7 @@ export const en = {
       ['Containers', 'Docker Engine, Docker Compose', 'docker', 'yes'],
       ['AI agents', 'Claude Code, OpenCode, Codex CLI, Mistral Vibe', 'claude, opencode, codex, vibe', 'yes'],
       ['AI agents', 'Pi', 'pi', 'no'],
+      ['AI agents', 'Antigravity CLI (Google)', 'antigravity', 'no'],
       ['Terminal workspaces', 'Herdr (run with `agent-vm herdr`)', 'herdr', 'no'],
       ['MCP', 'Chrome DevTools MCP, wired into every installed agent but Pi (no MCP support)', 'mcp-chrome', 'yes'],
       ['MCP', 'Playwright MCP, reusing the same Chromium', 'mcp-playwright', 'no'],
@@ -800,6 +804,8 @@ export const en = {
           { name: 'Codex CLI', note: 'OpenAI.', href: 'https://github.com/openai/codex' },
           { name: 'Mistral Vibe', note: 'Mistral AI.', href: 'https://docs.mistral.ai/vibe/code/cli/install-setup' },
           { name: 'Pi', note: 'Minimal open-source harness.', href: 'https://pi.dev' },
+          { name: 'Antigravity CLI', note: 'Google.', href: 'https://antigravity.google/product/antigravity-cli/' },
+          { name: 'Herdr', note: 'Terminal workspaces for the agents.', href: 'https://github.com/herdrdev/herdr' },
         ],
       },
       {

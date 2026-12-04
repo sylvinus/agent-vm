@@ -44,7 +44,7 @@ const exitUsage = 2
 var stateful = map[string]bool{
 	"name": true, "list": true, "status": true, "stop": true, "rm": true, "destroy": true, "destroy-all": true,
 	"info": true, "env": true, "project-env": true, "claude": true, "opencode": true, "codex": true, "vibe": true,
-	"pi": true, "herdr": true, "shell": true, "sh": true, "run": true, "setup": true, "doctor": true, "install": true,
+	"pi": true, "antigravity": true, "agy": true, "herdr": true, "shell": true, "sh": true, "run": true, "setup": true, "doctor": true, "install": true,
 	"uninstall": true, "code": true,
 }
 
@@ -85,7 +85,7 @@ func (e *app) main(ctx context.Context, args []string) int {
 		cmd, args = args[0], args[1:]
 	}
 	if len(lead) > 0 && noVMOpts[cmd] {
-		fmt.Fprintf(io.Stderr, "Error: %s is an option for the commands that start a VM (claude, opencode, codex, vibe, pi, herdr, shell, run, code), not for '%s'.\n", lead[0], cmd)
+		fmt.Fprintf(io.Stderr, "Error: %s is an option for the commands that start a VM (claude, opencode, codex, vibe, pi, antigravity, herdr, shell, run, code), not for '%s'.\n", lead[0], cmd)
 		return exitUsage
 	}
 	switch cmd {
@@ -112,8 +112,10 @@ func (e *app) main(ctx context.Context, args []string) int {
 		return e.sharedEnvCmd(args)
 	case "project-env":
 		return e.projectEnvCmd(ctx, args)
-	case "claude", "opencode", "codex", "vibe", "pi", "herdr":
+	case "claude", "opencode", "codex", "vibe", "pi", "antigravity", "herdr":
 		return e.agentCmd(ctx, cmd, opts, args)
+	case "agy":
+		return e.agentCmd(ctx, "antigravity", opts, args)
 	case "shell", "sh":
 		return e.shellCmd(ctx, opts, args)
 	case "run":

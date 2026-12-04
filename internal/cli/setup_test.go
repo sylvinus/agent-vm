@@ -86,6 +86,9 @@ func TestSetupPreinstall(t *testing.T) {
 		{[]string{"--preinstall=code-vibe"}, "code-server,code-vibe"},
 		// Codex needs npm: node goes in, and it is said.
 		{[]string{"--preinstall=codex"}, "node,codex"},
+		{[]string{"--preinstall=antigravity"}, "antigravity"},
+		// Its Chrome DevTools MCP needs npx.
+		{[]string{"--preinstall=chromium,mcp-chrome,antigravity"}, "node,chromium,antigravity,mcp-chrome"},
 	} {
 		te, code, stdin := setupRun(t, c.args...)
 		if code != 0 {
@@ -162,8 +165,8 @@ func TestSetupWizard(t *testing.T) {
 	// Each component: Claude and Codex as extensions only, whose Chrome
 	// DevTools MCP needs Node.js; code-server makes the default memory 4.
 	te, stdin = wizardRun(t,
-		"n",                   // the default set
-		"", "n", "y", "n", "", // Claude, OpenCode, Codex, Vibe, Pi
+		"n",                       // the default set
+		"", "n", "y", "n", "", "", // Claude, OpenCode, Codex, Vibe, Pi, Antigravity
 		"y", "2", // code-server, extension only
 		"n", "y", "n", "", "y", "", // Docker, Chromium, gh, Herdr, Chrome MCP, Playwright MCP
 		"n", "y", "", "", // Python, Ruby, Rust, Go
@@ -181,8 +184,8 @@ func TestSetupWizard(t *testing.T) {
 
 	// OpenCode as extension only (keeps the required OpenCode CLI)
 	te, stdin = wizardRun(t,
-		"n",                    // the default set
-		"n", "y", "n", "n", "", // Claude, OpenCode, Codex, Vibe, Pi
+		"n",                        // the default set
+		"n", "y", "n", "n", "", "", // Claude, OpenCode, Codex, Vibe, Pi, Antigravity
 		"y", "2", // code-server, extension only
 		"n", "n", "n", "", // Docker, Chromium, gh, Herdr
 		"n", "n", "", "", "", // Python, Node, Ruby, Rust, Go
@@ -197,8 +200,8 @@ func TestSetupWizard(t *testing.T) {
 
 	// Herdr alone needs neither an agent nor an optional language runtime.
 	te, stdin = wizardRun(t,
-		"n",                     // the default set
-		"n", "n", "n", "n", "n", // Claude, OpenCode, Codex, Vibe, Pi
+		"n",                          // the default set
+		"n", "n", "n", "n", "n", "n", // Claude, OpenCode, Codex, Vibe, Pi, Antigravity
 		"n",                // code-server
 		"n", "n", "n", "y", // Docker, Chromium, gh, Herdr
 		"n", "n", "n", "n", "n", // Python, Node, Ruby, Rust, Go
@@ -209,6 +212,22 @@ func TestSetupWizard(t *testing.T) {
 	}
 	if !strings.Contains(te.stdout.String(), "  agent-vm herdr\n") {
 		t.Errorf("Herdr hint not shown: %s", te.out())
+	}
+
+	// Antigravity alone, with Chrome DevTools MCP: Node.js for its npx.
+	te, stdin = wizardRun(t,
+		"n",                          // the default set
+		"n", "n", "n", "n", "n", "y", // Claude, OpenCode, Codex, Vibe, Pi, Antigravity
+		"n",                          // code-server
+		"n", "y", "n", "n", "y", "n", // Docker, Chromium, gh, Herdr, Chrome MCP, Playwright MCP
+		"n", "n", "n", "n", // Python, Ruby, Rust, Go
+		"", // resources
+	)
+	if got := on(exportsOf(t, stdin)); got != "node,chromium,antigravity,mcp-chrome" {
+		t.Errorf("Antigravity alone: %s", got)
+	}
+	if !strings.Contains(te.out(), "Node.js 24: yes (Chrome DevTools MCP uses npx)") || !strings.Contains(te.stdout.String(), "  agent-vm antigravity\n") {
+		t.Errorf("Antigravity output: %s", te.out())
 	}
 }
 
