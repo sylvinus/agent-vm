@@ -11,6 +11,9 @@ Commands:
   vibe [args]        Run Mistral Vibe in the VM for the current directory
   pi [args]          Run Pi in the VM for the current directory (opt-in at
                      setup: --preinstall=default,pi)
+  herdr [args]       Run Herdr, a terminal workspace manager for agents, in
+                     the VM for the current directory (opt-in at setup:
+                     --preinstall=default,herdr)
   shell, sh          Open a shell in the VM. Add -c "..." to run a one-shot
                      command via login zsh and exit.
   run <cmd> [args]   Run a command in the VM (no shell: for pipes/redirects
@@ -66,7 +69,7 @@ Commands:
                      (2 when the call itself is wrong). For integrators.
   help               Show this help
 
-VM options (for claude, opencode, codex, vibe, pi, shell, run, code), read before the
+VM options (for claude, opencode, codex, vibe, pi, herdr, shell, run, code), read before the
 command or right after its name, never later: in 'agent-vm run docker run
 --rm x', --rm belongs to docker.
   --disk GB          VM disk size
@@ -113,6 +116,7 @@ Examples:
   agent-vm codex                             # Run Codex in a VM
   agent-vm vibe                              # Run Mistral Vibe in a VM
   agent-vm pi                                # Run Pi in a VM
+  agent-vm herdr                             # Run Herdr in a VM
   agent-vm --disk 50 --memory 16 --cpus 8 claude  # Custom resources
   agent-vm --reset claude                    # Fresh VM from base template
   agent-vm --rm claude                       # Destroy VM after Claude exits

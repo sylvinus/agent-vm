@@ -53,7 +53,7 @@ Options:
                       'code-server' is VS Code in the browser, for
                       'agent-vm code', with GitHub Copilot turned off.
                       'herdr' is a terminal workspace manager for agents;
-                      run it with 'agent-vm run --tty herdr'.
+                      run it with 'agent-vm herdr'.
                       'code-claude', 'code-opencode', 'code-codex' and
                       'code-vibe' add that agent's extension, and code-server
                       with it. The Claude, Codex and Vibe extensions bring
@@ -513,8 +513,8 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		}
 	}
 	if in["herdr"] {
-		fmt.Fprintln(e.io.Stdout, "  agent-vm run --tty herdr")
-		fmt.Fprint(e.io.Stdout, "  After unsetting an environment variable, run 'agent-vm run herdr server stop',\n"+
+		fmt.Fprintln(e.io.Stdout, "  agent-vm herdr")
+		fmt.Fprint(e.io.Stdout, "  After unsetting an environment variable, run 'agent-vm herdr server stop',\n"+
 			"  then start Herdr again so new panes do not inherit the removed value.\n"+
 			"  Stopping the server also stops its existing panes.\n")
 	}

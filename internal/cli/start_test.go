@@ -1099,3 +1099,20 @@ func TestStartPolicyFiles(t *testing.T) {
 		t.Errorf("doctor, open: %s", se.stdout.String())
 	}
 }
+
+// `agent-vm herdr` runs Herdr in a terminal, its arguments passed on.
+func TestHerdrCmd(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	var last vm.ShellOpts
+	se.fake.ShellFunc = func(n string, o vm.ShellOpts) int {
+		last = o
+		return se.g.shell(n, o)
+	}
+	if code := se.run("herdr", "server", "stop"); code != 0 {
+		t.Fatalf("herdr: %d %s", code, se.out())
+	}
+	if got := strings.Join(last.Args[len(last.Args)-3:], " "); got != "herdr server stop" || !last.Interactive {
+		t.Errorf("herdr ran %q, interactive %v", last.Args, last.Interactive)
+	}
+}

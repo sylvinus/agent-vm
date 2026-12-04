@@ -181,7 +181,8 @@ fi
 # =============================================================================
 section "Herdr install block"
 # =============================================================================
-herdr_block="$(awk '/^if \[\[ "\$INSTALL_HERDR" == "1" \]\]; then/,/^fi$/' "$SETUP_SH")"
+# The first of the two Herdr blocks: the integrations' is below.
+herdr_block="$(awk '/^if \[\[ "\$INSTALL_HERDR" == "1" \]\]; then/{on=1} on{print} on&&/^fi$/{exit}' "$SETUP_SH")"
 mkdir -p "$SB/herdr-bin"
 cat > "$SB/herdr-bin/curl" <<'CURL'
 #!/bin/sh
@@ -227,6 +228,46 @@ for herdr_failure in download installer version; do
   check "herdr: $herdr_failure failure propagated" "$?" "$herdr_status"
   check "herdr: $herdr_failure failure stops provisioning" "$(test -e "$SB/herdr-$herdr_failure/after" && echo present)" ""
 done
+
+# =============================================================================
+section "Herdr integrations block"
+# =============================================================================
+herdr_int_block="$(awk '/^# Herdr.s integrations/{on=1} on{print} on&&/^fi$/{exit}' "$SETUP_SH")"
+# run_herdr_int <case> <INSTALL_HERDR> <HAS_CLAUDE> <HAS_OPENCODE> <HAS_CODEX> <INSTALL_PI> [failing integration]
+run_herdr_int() {
+  local h="$SB/herdr-int-$1"
+  mkdir -p "$h/.local/bin"
+  cat > "$h/.local/bin/herdr" <<'BIN'
+#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/herdr.log"
+cat >/dev/null
+[ "$3" != "$HERDR_TEST_FAIL" ]
+BIN
+  chmod +x "$h/.local/bin/herdr"
+  { printf '%s\n' "$herdr_int_block"; echo 'echo after > "$HOME/after"'; } |
+    env HOME="$h" INSTALL_HERDR="$2" HAS_CLAUDE="$3" HAS_OPENCODE="$4" HAS_CODEX="$5" \
+      INSTALL_PI="$6" INSTALL_NODE=1 HERDR_TEST_FAIL="${7:-}" bash -euo pipefail >"$h.log" 2>&1
+}
+run_herdr_int all 1 1 1 1 1
+check "herdr integrations: succeed" "$?" "0"
+check "herdr integrations: remaining provisioning commands run" "$(cat "$SB/herdr-int-all/after" 2>/dev/null)" "after"
+check "herdr integrations: each installed agent but Codex" "$(cat "$SB/herdr-int-all/herdr.log" 2>/dev/null | tr '\n' ,)" \
+  "integration install claude,integration install opencode,integration install pi,"
+check "herdr integrations: config dirs made" \
+  "$(cd "$SB/herdr-int-all" && test -d .claude && test -d .config/opencode && test -d .pi/agent && echo yes)" "yes"
+run_herdr_int some 1 0 1 1 0
+check "herdr integrations: only the installed agents" "$(cat "$SB/herdr-int-some/herdr.log" 2>/dev/null)" \
+  "integration install opencode"
+run_herdr_int none 1 0 0 1 0
+check "herdr integrations: none to install" "$?" "0"
+check "herdr integrations: none run" "$(test -e "$SB/herdr-int-none/herdr.log" && echo ran)" ""
+run_herdr_int off 0 1 1 1 1
+check "herdr integrations: skipped without Herdr" "$(test -e "$SB/herdr-int-off/herdr.log" && echo ran)" ""
+run_herdr_int fail 1 1 1 0 1 opencode
+check "herdr integrations: a failure is not fatal" "$(cat "$SB/herdr-int-fail/after" 2>/dev/null)" "after"
+check "herdr integrations: the others still installed" "$(cat "$SB/herdr-int-fail/herdr.log" 2>/dev/null | tr '\n' ,)" \
+  "integration install claude,integration install opencode,integration install pi,"
+check "herdr integrations: a failure is said" "$(grep -c "Herdr's opencode integration failed" "$SB/herdr-int-fail.log")" "1"
 
 # =============================================================================
 section "OpenCode install block"

@@ -102,7 +102,7 @@ func TestSetupPreinstall(t *testing.T) {
 		if m["HERDR"] != wantHerdr {
 			t.Errorf("%q: HERDR=%q, want %s", c.args, m["HERDR"], wantHerdr)
 		}
-		if strings.Contains(te.stdout.String(), "  agent-vm run --tty herdr\n") != (wantHerdr == "1") {
+		if strings.Contains(te.stdout.String(), "  agent-vm herdr\n") != (wantHerdr == "1") {
 			t.Errorf("%q: Herdr usage hint: %s", c.args, te.stdout.String())
 		}
 		if c.want == "node,codex" && !strings.Contains(te.out(), "Enabling Node.js because Codex CLI requires npm.") {
@@ -207,7 +207,7 @@ func TestSetupWizard(t *testing.T) {
 	if got := on(exportsOf(t, stdin)); got != "herdr" {
 		t.Errorf("Herdr alone: %s", got)
 	}
-	if !strings.Contains(te.stdout.String(), "  agent-vm run --tty herdr\n") {
+	if !strings.Contains(te.stdout.String(), "  agent-vm herdr\n") {
 		t.Errorf("Herdr hint not shown: %s", te.out())
 	}
 }

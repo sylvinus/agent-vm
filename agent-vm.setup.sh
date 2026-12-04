@@ -637,4 +637,31 @@ if [[ "$INSTALL_MCP_PLAYWRIGHT" == "1" ]] && any_agent_installed; then
   fi
 fi
 
+# Herdr's integrations, last: they edit the agents' configs written above.
+# OpenCode and Pi report their state to Herdr (it reads the others' from the
+# screen); each integration also lets Herdr resume the agent's session after
+# its server restarts. They do nothing outside a Herdr pane. Codex is left
+# out: it skips a hook, and warns on each start, until it is trusted in its
+# /hooks, in each VM.
+if [[ "$INSTALL_HERDR" == "1" ]]; then
+  herdr_integrations=""
+  if [[ "$HAS_CLAUDE" == "1" ]]; then
+    mkdir -p "$HOME/.claude"
+    herdr_integrations+=" claude"
+  fi
+  if [[ "$HAS_OPENCODE" == "1" ]]; then
+    mkdir -p "$HOME/.config/opencode"
+    herdr_integrations+=" opencode"
+  fi
+  if [[ "$INSTALL_PI" == "1" && "$INSTALL_NODE" == "1" ]]; then
+    mkdir -p "$HOME/.pi/agent"
+    herdr_integrations+=" pi"
+  fi
+  for a in $herdr_integrations; do
+    echo "Installing Herdr's $a integration..."
+    "$HOME/.local/bin/herdr" integration install "$a" </dev/null ||
+      echo "Warning: Herdr's $a integration failed; Herdr reads its state from the screen." >&2
+  done
+fi
+
 echo "VM setup complete."

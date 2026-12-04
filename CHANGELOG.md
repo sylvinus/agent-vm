@@ -5,8 +5,11 @@
 ### Added
 
 - Optional Herdr preinstallation: `agent-vm setup --preinstall=default,herdr`,
-  or select it in the setup wizard. Run its terminal workspace manager with
-  `agent-vm run --tty herdr`.
+  or select it in the setup wizard. `agent-vm herdr` runs its terminal
+  workspace manager. Its integrations are installed for Claude Code, OpenCode
+  and Pi: OpenCode and Pi report their state to it, and it can resume their
+  sessions after its server restarts. Codex is left out: it would skip the
+  hook, and warn on each start, until trusted in its `/hooks`, in each VM.
 - `agent-vm doctor` lists the entries of `~/.agent-vm/volumes` for the
   project, says which the VM does not have yet and which it still has without
   an entry, and why a line is skipped.

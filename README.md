@@ -35,10 +35,10 @@ To manage agents in [Herdr](https://github.com/herdrdev/herdr)'s terminal worksp
 
 ```bash
 agent-vm setup --preinstall=default,herdr
-agent-vm run --tty herdr
+agent-vm herdr
 ```
 
-Existing project VMs keep their installed tools. Use `agent-vm --reset run --tty herdr` to re-clone one from the new base; this deletes that VM's contents, including its installed tools and credentials, while keeping the shared project directory.
+Existing project VMs keep their installed tools. Use `agent-vm --reset herdr` to re-clone one from the new base; this deletes that VM's contents, including its installed tools and credentials, while keeping the shared project directory.
 
 ## Security
 

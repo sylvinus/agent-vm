@@ -137,6 +137,8 @@ var agents = map[string]struct {
 	"vibe":     {[]string{"vibe", "--agent", "auto-approve"}, true},
 	// No permission prompts: it runs every tool as asked.
 	"pi": {[]string{"pi"}, true},
+	// Not an agent: a terminal workspace manager to run them in.
+	"herdr": {[]string{"herdr"}, true},
 }
 
 func (e *app) agentCmd(ctx context.Context, agent string, opts VMOpts, args []string) int {
