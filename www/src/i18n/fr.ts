@@ -311,7 +311,7 @@ export const fr: Dictionary = {
       headers: ['Fichier', 'Portée', 'Quand'],
       rows: [
         ['~/.agent-vm/env', 'Toutes les VM', 'Copié à chaque lancement'],
-        ['~/.agent-vm/volumes', 'Toutes les VM, ou les projets qu\'une entrée désigne', 'Monté à la création de la VM'],
+        ['~/.agent-vm/volumes', 'Toutes les VM, ou les projets qu\'une entrée désigne', 'Lu au démarrage d\'une VM'],
         ['~/.agent-vm/network', 'Toutes les VM : ce qu\'elles peuvent atteindre ([Réseau et ports](#network-and-ports))', 'Lu au démarrage d\'une VM'],
         ['~/.agent-vm/guarded', 'Toutes les VM : les fichiers sur lesquels demander ([Fichiers surveillés](#guarded-files))', 'Lu au démarrage d\'une VM'],
         ['~/.agent-vm/setup.sh', 'Image de base', 'Une fois, pendant agent-vm setup'],
@@ -322,11 +322,11 @@ export const fr: Dictionary = {
     },
     volumesTitle: 'Montages en plus : ~/.agent-vm/volumes',
     volumesBody:
-      'Une ligne `source[:destination][:mode][:projet]` par montage, `~` développé à gauche, `#` pour les commentaires. Le mode est `ro` (par défaut) ou `rw`, et `rw` ne marche que pour les dossiers. Sans destination, le chemin est monté au même endroit dans la VM ; une destination relative est dans le projet. Le quatrième champ limite l\'entrée aux projets qu\'il désigne, `*` couvrant n\'importe quoi.',
+      'Une ligne `source[:destination][:mode][:projet]` par montage, `~` développé à gauche, `#` pour les commentaires. Le mode est `ro` (par défaut) ou `rw`, et `rw` ne marche que pour les dossiers. Une destination qui commence par `~/` est dans le dossier personnel de la VM, une destination relative dans le projet ; sans destination, le chemin est monté au même endroit dans la VM. Le quatrième champ limite l\'entrée aux projets qu\'il désigne, `*` couvrant n\'importe quoi.',
     volumesCode:
-      '# ~/.agent-vm/volumes\n~/.gitconfig    # même chemin, lecture seule\n~/.cache/shared:/home/you.guest/.cache/shared:rw\n\n# seulement dans ~/work/webapp, en .claude, lecture seule\n~/.claude-vm/webapp:.claude:ro:~/work/webapp\n\n# tous les projets sous ~/work\n~/.cache/pip:/home/you.guest/.cache/pip:rw:~/work/*\n\n# même chemin, un seul projet\n~/datasets::ro:~/work/ml',
+      '# ~/.agent-vm/volumes\n~/.gitconfig:~/.gitconfig    # dans le dossier personnel de la VM, lecture seule\n~/.cache/shared:~/.cache/shared:rw\n\n# seulement dans ~/work/webapp, en .claude, lecture seule\n~/.claude-vm/webapp:.claude:ro:~/work/webapp\n\n# tous les projets sous ~/work\n~/.cache/pip:~/.cache/pip:rw:~/work/*\n\n# même chemin, un seul projet\n~/datasets::ro:~/work/ml',
     volumesNote:
-      'La liste reste de ton côté, pas dans le projet : l\'agent écrit dans le projet, et pourrait sinon monter n\'importe quel dossier de l\'hôte dans sa VM. Une destination relative qui sort du projet, par `..` ou un lien symbolique, est ignorée. Les changements valent pour les nouvelles VM : `--reset` les réapplique.',
+      'La liste reste de ton côté, pas dans le projet : l\'agent écrit dans le projet, et pourrait sinon monter n\'importe quel dossier de l\'hôte dans sa VM. Une destination relative qui sort du projet, par `..` ou un lien symbolique, est ignorée. Les changements s\'appliquent au prochain démarrage de la VM : une VM en marche garde ses montages jusque-là, et agent-vm propose de la redémarrer. `agent-vm doctor` liste les entrées, celles que la VM n\'a pas encore, et pourquoi une ligne est ignorée.',
     nodeTitle: 'Node.js : node_modules dans la VM',
     nodeBody:
       'Des centaines de milliers de fichiers sont lents à travers le partage, et les paquets natifs diffèrent de toute façon entre macOS et Linux. Monte un dossier du disque de la VM par-dessus `node_modules` depuis le [script de runtime](#customisation-files) du projet, lancé à chaque commande :',
@@ -434,11 +434,11 @@ export const fr: Dictionary = {
           {
             title: 'Montages supplémentaires, en détail',
             paras: [
-              'Une destination est prise telle quelle, sans `~` : le dossier personnel dans la VM est `/home/<toi>.guest` (`.linux` avant Lima 2.1). Une source absente est ignorée, avec un avertissement.',
+              'Le dossier personnel de la VM, que `~/` désigne dans une destination, est `/home/<toi>.guest` (`.linux` avant Lima 2.1). Une source sans destination est montée à son chemin sur ta machine : sous macOS, `/Users/<toi>/...`, hors de ce dossier. Une source absente est ignorée, avec un avertissement.',
               'Un fichier seul est lié en dur dans `~/.agent-vm/file-mounts/<vm>/` puis monté. D\'un système de fichiers à l\'autre, il est copié, et les modifications de l\'hôte attendent le démarrage suivant.',
             ],
             list: [],
-            code: '# ~/.agent-vm/volumes : tes instructions et skills Claude,\n# pas tout ~/.claude, qui contient ta connexion sous Linux\n~/.claude/CLAUDE.md:/home/toi.guest/.claude/CLAUDE.md\n~/.claude/skills:/home/toi.guest/.claude/skills',
+            code: '# ~/.agent-vm/volumes : tes instructions et skills Claude,\n# pas tout ~/.claude, qui contient ta connexion sous Linux\n~/.claude/CLAUDE.md:~/.claude/CLAUDE.md\n~/.claude/skills:~/.claude/skills',
           },
           {
             title: 'Scripts de setup et de runtime',

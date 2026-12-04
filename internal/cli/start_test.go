@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sylvinus/agent-vm/internal/paths"
 	"github.com/sylvinus/agent-vm/internal/state"
@@ -23,6 +25,7 @@ import (
 type guest struct {
 	fake     *vmtest.Fake
 	lost     bool
+	mu       sync.Mutex // the recorder: runs can call shell at once
 	payloads []string
 	ran      [][]string
 }
@@ -30,7 +33,9 @@ type guest struct {
 func (g *guest) shell(name string, o vm.ShellOpts) int {
 	if len(o.Args) > 2 && o.Args[0] == "sh" && o.Args[2] == probeScript {
 		b, _ := io.ReadAll(o.Stdin)
+		g.mu.Lock()
 		g.payloads = append(g.payloads, string(b))
+		g.mu.Unlock()
 		fmt.Fprintln(o.Stdout, "env-ok")
 		if o.Args[6] != "" && !g.lost {
 			fmt.Fprintln(o.Stdout, "share-ok")
@@ -41,7 +46,9 @@ func (g *guest) shell(name string, o vm.ShellOpts) int {
 		}
 		return 0
 	}
+	g.mu.Lock()
 	g.ran = append(g.ran, append([]string{o.Workdir}, o.Args...))
+	g.mu.Unlock()
 	return 0
 }
 
@@ -88,9 +95,243 @@ func newStartEnv(t *testing.T, answers ...string) *startEnv {
 }
 
 func (se *startEnv) base() {
-	se.fake.VMs[vmname.Template] = &vm.Instance{Name: vmname.Template, Status: vm.Stopped, CPUs: 1, Memory: 3 << 30, Disk: 10 << 30}
+	se.fake.VMs[vmname.Template] = &vm.Instance{Name: vmname.Template, Status: vm.Stopped, CPUs: 1, Memory: 3 << 30, Disk: 10 << 30, Home: "/home/me.guest"}
 	os.WriteFile(se.state.Path(state.BaseVersion), []byte("1759000000\n"), 0o644)
 	os.WriteFile(se.state.Path(state.BaseBuiltBy), []byte("0.3.0\n"), 0o644)
+}
+
+// signalWriter keeps what is written, and closes seen once it holds want.
+type signalWriter struct {
+	mu   sync.Mutex
+	b    strings.Builder
+	want string
+	seen chan struct{}
+	once sync.Once
+}
+
+func (w *signalWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.b.Write(p)
+	if strings.Contains(w.b.String(), w.want) {
+		w.once.Do(func() { close(w.seen) })
+	}
+	return len(p), nil
+}
+
+// A second run in the folder while the first is still starting the VM
+// (#34): it waits for the first, then uses the VM it started.
+func TestStartConcurrentRunsWait(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	inProbe, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	se.fake.ShellFunc = func(n string, o vm.ShellOpts) int {
+		if len(o.Args) > 2 && o.Args[0] == "sh" && o.Args[2] == probeScript {
+			once.Do(func() { close(inProbe); <-release })
+		}
+		return se.g.shell(n, o)
+	}
+	first := make(chan int)
+	go func() { first <- se.run("run", "true") }()
+	select {
+	case <-inProbe:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first run never reached the VM")
+	}
+	second := &startEnv{testEnv: newTestEnv(t, se.fake), g: se.g, home: se.home, proj: se.proj}
+	second.state = se.state
+	w := &signalWriter{want: "Waiting for another agent-vm that is working on '" + vmname.Name(se.proj) + "'", seen: make(chan struct{})}
+	second.io.Stderr = w
+	done := make(chan int)
+	go func() { done <- second.run("run", "true") }()
+	select {
+	case <-w.seen:
+	case code := <-done:
+		close(release)
+		t.Fatalf("the second run did not wait: %d %s%s", code, second.stdout.String(), w.b.String())
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the second run neither waited nor ended")
+	}
+	close(release)
+	if code := <-first; code != 0 {
+		t.Errorf("first run: %d %s", code, se.out())
+	}
+	if code := <-done; code != 0 {
+		t.Errorf("second run: %d %s%s", code, second.stdout.String(), w.b.String())
+	}
+	if log := se.fake.CallLog(); strings.Contains(log, "clone ") || strings.Contains(log, "start ") {
+		t.Errorf("the second run made or started the VM again:\n%s", log)
+	}
+}
+
+// ~/.agent-vm/volumes edited while the VM runs: said, and a restart offered;
+// declined or without a terminal, the VM keeps its shares.
+func TestStartVolumesChangedWhileRunning(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	name := vmname.Name(se.proj)
+	if se.run("run", "true") != 0 {
+		t.Fatalf("first run: %s", se.out())
+	}
+	const said = "is running with an older ~/.agent-vm/volumes"
+	se.fake.VMs[name].Status = vm.Running
+	if se.run("run", "true") != 0 || strings.Contains(se.out(), said) {
+		t.Errorf("unchanged: %s", se.out())
+	}
+	// The project's own share differing is not a volumes edit.
+	mp := se.fake.VMs[name].Mounts[0].MountPoint
+	se.fake.VMs[name].Mounts[0].MountPoint = "/elsewhere"
+	if se.run("run", "true"); strings.Contains(se.out(), said) {
+		t.Errorf("project share drift said as volumes: %s", se.out())
+	}
+	se.fake.VMs[name].Mounts[0].MountPoint = mp
+	asked := func(answers ...string) *startEnv {
+		s := &startEnv{testEnv: newTestEnv(t, se.fake, answers...), g: se.g, home: se.home, proj: se.proj}
+		s.state = se.state
+		return s
+	}
+	vol := paths.Host(filepath.Join(t.TempDir(), "vol"))
+	os.MkdirAll(vol, 0o755)
+	file := paths.Host(filepath.Join(t.TempDir(), "f.txt"))
+	os.WriteFile(file, []byte("x"), 0o644)
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"), 0o644)
+	// --readonly on it: one question, --readonly's, which applies both.
+	if s := asked("n\n"); s.run("--readonly", "run", "true") != 1 || strings.Contains(s.out(), said) || strings.Count(s.out(), "?") != 1 {
+		t.Errorf("--readonly, volumes changed: %s", s.out())
+	}
+	if se.run("run", "true") != 0 || !strings.Contains(se.out(), "Warning: VM '"+name+"' "+said) || !strings.Contains(se.out(), "Not applied: 'agent-vm stop', then run again.") {
+		t.Errorf("no terminal: %s", se.out())
+	}
+	if s := asked("n\n"); s.run("run", "true") != 0 || !strings.Contains(s.out(), "Not applied") {
+		t.Errorf("declined: %s", s.out())
+	}
+	if v := se.fake.VMs[name]; v.Status != vm.Running || len(v.Mounts) != 1 {
+		t.Fatalf("applied though not restarted: %+v", v)
+	}
+	if s := asked("y\n"); s.run("run", "true") != 0 {
+		t.Errorf("yes: %s", s.out())
+	}
+	if v := se.fake.VMs[name]; v.Status != vm.Running || len(v.Mounts) != 2 || v.Mounts[1].Location != vol || v.Mounts[1].MountPoint != "/home/me.guest/vol" || !v.Mounts[1].Writable {
+		t.Errorf("restarted: %+v", v.Mounts)
+	}
+	if se.run("run", "true") != 0 || strings.Contains(se.out(), said) {
+		t.Errorf("applied, asked again: %s", se.out())
+	}
+	// A single file's place only: the same shares, another bind.
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"+file+":~/a.txt\n"), 0o644)
+	if s := asked("y\n"); s.run("run", "true") != 0 {
+		t.Errorf("file added: %s", s.out())
+	}
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"+file+":~/b.txt\n"), 0o644)
+	if se.run("run", "true") != 0 || !strings.Contains(se.out(), said) {
+		t.Errorf("file moved: %s", se.out())
+	}
+	// A file added while it runs is not staged where the VM reads, not yet.
+	file2 := paths.Host(filepath.Join(t.TempDir(), "g.txt"))
+	os.WriteFile(file2, []byte("y"), 0o644)
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"+file+":~/b.txt\n"+file2+":~/g.txt\n"), 0o644)
+	if se.run("run", "true") != 0 || !strings.Contains(se.out(), said) {
+		t.Errorf("file added, running: %s", se.out())
+	}
+	if _, err := os.Stat(filepath.Join(string(se.state), "file-mounts", name, "1")); err == nil {
+		t.Error("a file staged for the running VM before its restart")
+	}
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"+file+":~/b.txt\n"), 0o644)
+	// Stopped: applied before it boots, a single file's new place too.
+	se.fake.VMs[name].Status = vm.Stopped
+	if se.run("run", "true") != 0 || !strings.Contains(se.state.ReadMarker(state.FileMountsOf, name), "|/home/me.guest/b.txt") {
+		t.Errorf("file moved, stopped: %q %s", se.state.ReadMarker(state.FileMountsOf, name), se.out())
+	}
+	// A restart for .git just declined is not asked for again.
+	os.WriteFile(se.state.Path("volumes"), []byte(vol+":~/vol:rw\n"), 0o644)
+	for i := range se.fake.VMs[name].Mounts {
+		se.fake.VMs[name].Mounts[i].SSHFS.ReadonlyNames = nil
+	}
+	s := asked("n\n", "y\n")
+	if s.run("run", "true") != 0 || strings.Count(s.out(), "Restart it now to apply them?") != 1 || !strings.Contains(s.out(), said) {
+		t.Errorf(".git restart declined: %s", s.out())
+	}
+	// Running, the file taken out stays staged; once stopped and started, gone.
+	staged := filepath.Join(string(se.state), "file-mounts", name, "0", "f.txt")
+	if _, err := os.Stat(staged); err != nil {
+		t.Errorf("unstaged while running: %v", err)
+	}
+	se.fake.VMs[name].Status = vm.Stopped
+	if se.run("run", "true") != 0 {
+		t.Fatal(se.out())
+	}
+	if _, err := os.Stat(filepath.Dir(staged)); err == nil {
+		t.Error("staged file left after the restart")
+	}
+}
+
+// Single files that cannot be staged: the start stops, said, before the VM's
+// shares, the record of its files or the files staged before change.
+func TestStartStagingFails(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	name := vmname.Name(se.proj)
+	if se.run("run", "true") != 0 {
+		t.Fatal(se.out())
+	}
+	file := paths.Host(filepath.Join(t.TempDir(), "f.txt"))
+	os.WriteFile(file, []byte("x"), 0o644)
+	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/f.txt\n"), 0o644)
+	os.WriteFile(se.state.Marker(state.FileMountsOf, name), []byte("previous\n"), 0o644)
+	os.MkdirAll(filepath.Join(string(se.state), "file-mounts"), 0o755)
+	os.WriteFile(filepath.Join(string(se.state), "file-mounts", name), nil, 0o644)
+	se.fake.VMs[name].Status = vm.Stopped
+	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "could not stage the single files") {
+		t.Errorf("staging fails: %s", se.out())
+	}
+	if strings.Contains(se.fake.CallLog(), "edit") || strings.Contains(se.fake.CallLog(), "start") || se.state.ReadMarker(state.FileMountsOf, name) != "previous" {
+		t.Errorf("changed anyway: %q\n%s", se.state.ReadMarker(state.FileMountsOf, name), se.fake.CallLog())
+	}
+
+	// A second file that cannot be staged: the first one's earlier folder,
+	// still in the VM's config, is left as it was.
+	os.Remove(filepath.Join(string(se.state), "file-mounts", name))
+	os.WriteFile(se.state.Path("volumes"), []byte(file+":~/f.txt\n"), 0o644)
+	if se.run("run", "true") != 0 {
+		t.Fatal(se.out())
+	}
+	old := filepath.Join(string(se.state), "file-mounts", name, "0", "f.txt")
+	gone := paths.Host(filepath.Join(t.TempDir(), "g.txt"))
+	os.WriteFile(gone, []byte("y"), 0o644)
+	os.WriteFile(se.state.Path("volumes"), []byte(gone+":~/g.txt\n"), 0o644)
+	// Staging g.txt fails: a folder in its way.
+	os.MkdirAll(filepath.Join(string(se.state), "file-mounts", name, "0", "g.txt", "x"), 0o755)
+	se.fake.VMs[name].Status = vm.Stopped
+	if se.run("run", "true") != 1 || !strings.Contains(se.out(), "could not stage the single files") {
+		t.Errorf("second staging fails: %s", se.out())
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Errorf("the file staged before was removed: %v", err)
+	}
+}
+
+// The shares need the VM's home, read from Lima: without it, an error, not
+// a list missing the ~/ entries, and nothing kept for the next call.
+func TestSharesNeedTheVM(t *testing.T) {
+	se := newStartEnv(t)
+	os.WriteFile(se.state.Path("volumes"), []byte(se.home+"/vol:~/vol\n"), 0o644)
+	os.MkdirAll(se.home+"/vol", 0o755)
+	s := &start{app: se.app, ctx: context.Background(), name: "gone-00000000", dir: se.proj}
+	if _, _, err := s.shares(true); err == nil || s.built != nil || !strings.Contains(se.stderr.String(), "Error: VM 'gone-00000000' is not there") {
+		t.Errorf("no VM: %v %+v %s", err, s.built, se.out())
+	}
+	se.stderr.Reset()
+	se.fake.Err = errors.New("lima broke")
+	if _, _, err := s.shares(true); err == nil || s.built != nil || !strings.Contains(se.stderr.String(), "could not read the config of VM 'gone-00000000' from Lima: lima broke") {
+		t.Errorf("Lima fails: %v %+v %s", err, s.built, se.out())
+	}
+	se.fake.Err = nil
+	se.fake.VMs["gone-00000000"] = &vm.Instance{Name: "gone-00000000", Home: "/home/me.guest"}
+	if ms, _, err := s.shares(true); err != nil || len(ms) != 2 || ms[1].MountPoint != "/home/me.guest/vol" {
+		t.Errorf("VM there: %v %+v", err, ms)
+	}
 }
 
 func TestStartNoBase(t *testing.T) {

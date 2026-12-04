@@ -77,7 +77,10 @@ func TestCode(t *testing.T) {
 	if se.run("code") != 1 || !strings.Contains(se.out(), "could not read the editor's password") {
 		t.Errorf("control characters: %s", se.out())
 	}
-	if se.run("code", "x") != 1 || !strings.Contains(se.out(), "unknown argument for code: x") {
+	if se.run("code", "x") != exitUsage || !strings.Contains(se.out(), "unknown argument for code: x") {
 		t.Errorf("argument: %s", se.out())
+	}
+	if se.run("code", "--memory") != exitUsage {
+		t.Errorf("option without its value: %s", se.out())
 	}
 }

@@ -196,6 +196,58 @@ out="$(winst)"; rc=$?
 check "bad checksum: refused, the install is untouched" "$rc:$(cat "$WF/ran")" "1:1.1.0-$PLATFORM version"
 case "$out" in *"checksum mismatch"*) pass "bad checksum: said" ;; *) fail "bad checksum: $out" ;; esac
 
+# Signed releases: an installer with a key checks SHA256SUMS.minisig with
+# minisign, here a stub taking "signed:<sha256 of the file>" for the key's
+# signature.
+sed 's/^MINISIGN_PUBKEY=""$/MINISIGN_PUBKEY="TESTKEY"/' "$INSTALLER" > "$SB/install-signed.sh"
+check "signed: the installer's key line, as release.sh reads it" \
+  "$(sed -n 's/^MINISIGN_PUBKEY="\(.*\)"$/\1/p' "$SB/install-signed.sh")" "TESTKEY"
+mkdir -p "$SB/msbin"
+cat > "$SB/msbin/minisign" <<'STUB'
+#!/bin/sh
+k=""; m=""; x=""
+while [ $# -gt 0 ]; do
+  case "$1" in -P) k="$2"; shift ;; -m) m="$2"; shift ;; -x) x="$2"; shift ;; esac
+  shift
+done
+if command -v sha256sum >/dev/null 2>&1; then s="$(sha256sum "$m" | cut -d' ' -f1)"; else s="$(shasum -a 256 "$m" | cut -d' ' -f1)"; fi
+[ "$k" = TESTKEY ] && [ "$(cat "$x")" = "signed:$s" ]
+STUB
+chmod +x "$SB/msbin/minisign"
+sign() { printf 'signed:%s' "$(sha256 "$WF/v$1/SHA256SUMS")" > "$WF/v$1/SHA256SUMS.minisig"; }
+signed() { PATH="$SB/msbin:$PATH" WINSTALLER="$SB/install-signed.sh" winst; }
+current() { : > "$WF/ran"; ( export WF; "$WDIR/agent-vm.sh" version ); cat "$WF/ran"; }
+
+make_release 1.2.1; sign 1.2.1
+out="$(signed)"; rc=$?
+check "signed: verified, installed" "$rc:$(current)" "0:1.2.1-$PLATFORM version"
+case "$out" in *"signature verified"*) pass "signed: said" ;; *) fail "signed: $out" ;; esac
+make_release 1.2.2; sign 1.2.2
+printf '%s  agent-vm-1.2.2-%s.tar.gz\n' "$(sha256 "$WF/v1.2.2/agent-vm-1.2.2-$PLATFORM.tar.gz")" "$OTHER" >> "$WF/v1.2.2/SHA256SUMS"
+out="$(signed)"; rc=$?
+check "signed: SHA256SUMS changed after signing, refused" "$rc:$(current)" "1:1.2.1-$PLATFORM version"
+case "$out" in *"does not verify"*) pass "signed: refusal said" ;; *) fail "signed, bad: $out" ;; esac
+make_release 1.2.3
+out="$(signed)"; rc=$?
+check "signed: no signature, refused" "$rc:$(current)" "1:1.2.1-$PLATFORM version"
+# No minisign: a PATH with every other command of this one.
+mkdir -p "$SB/nomsbin"
+( IFS=:; for d in $PATH; do
+    for f in "$d"/*; do
+      n="${f##*/}"
+      [ "$n" != minisign ] && [ -x "$f" ] && [ ! -e "$SB/nomsbin/$n" ] && ln -s "$f" "$SB/nomsbin/$n"
+    done
+  done ) 2>/dev/null
+out="$(PATH="$SB/nomsbin" WINSTALLER="$SB/install-signed.sh" winst)"; rc=$?
+check "signed, no minisign here: installed on the sums" "$rc:$(current)" "0:1.2.3-$PLATFORM version"
+case "$out" in *"minisign is not installed"*) pass "no minisign: said" ;; *) fail "no minisign: $out" ;; esac
+make_release 1.2.4
+: > "$WF/log"
+out="$(PATH="$SB/msbin:$PATH" winst)"; rc=$?
+check "no key in the installer: no signature asked for" "$rc:$(grep -c minisig "$WF/log")" "0:0"
+make_release 1.1.0
+winst >/dev/null
+
 # Windows, in Git Bash: its tarball, agent-vm.exe run by agent-vm.sh.
 mkdir -p "$SB/winbin" "$WF/v1.1.8" "$WF/stage-win/agent-vm-1.1.8"
 printf '#!/bin/sh\ncase "$1" in -s) echo MINGW64_NT-10.0 ;; -m) echo x86_64 ;; esac\n' > "$SB/winbin/uname"

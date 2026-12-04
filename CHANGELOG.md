@@ -2,10 +2,61 @@
 
 ## 0.3.2
 
+### Added
+
+- `agent-vm doctor` lists the entries of `~/.agent-vm/volumes` for the
+  project, says which the VM does not have yet and which it still has without
+  an entry, and why a line is skipped.
+- The curl installer checks `SHA256SUMS` against its minisign signature when
+  `MINISIGN_PUBKEY` is set in it and minisign is installed: a release signed
+  by `release.sh` (`AGENT_VM_MINISIGN_KEY`) and changed on GitHub since is
+  refused. The key is not set yet.
+
 ### Removed
 
 - The desktop notifications for forwarded ports, and `AGENT_VM_NOTIFY`.
   Forwarding itself is unchanged.
+
+### Fixed
+
+- An edit of `~/.agent-vm/volumes` made while the VM ran was ignored without a
+  word: a running VM keeps its mounts until it restarts. agent-vm now says so,
+  and offers to restart it. The docs said changes needed `--reset`: a stop and
+  a start are enough.
+- In `~/.agent-vm/volumes`, a destination starting with `~/` is in the VM's
+  home (`~/.cache/pip:~/.cache/pip:rw`). It used to be read as relative,
+  making a folder named `~` in the project. Another `~` (`~user/x`) is
+  skipped with a warning.
+- Other fixes to `~/.agent-vm/volumes`:
+  - An entry mounted at the VM's home or a system folder (`/etc`, `/tmp`...)
+    is skipped with a warning. Lima refused it, and with it every start.
+  - A source with a trailing `/` or a `..` (`~/data/`) no longer stops the
+    start: it is cleaned as Lima cleans it.
+  - A single file moved while the VM was stopped is bound at its new place.
+  - The folders a single file's destination needs are made as the VM user
+    where possible, not as root: `~/.claude/CLAUDE.md` left `~/.claude`
+    unwritable for Claude Code. A folder made by root before stays root's:
+    `sudo chown` it in the VM, or `--reset`.
+  - A single file taken out of the list is no longer readable from the VM
+    when another file is staged in its place.
+- The host deletes a file, the VM fails to create it (it exists again, or is
+  read-only), and the host creates it again within 5 seconds: the VM's
+  relayed removal deleted that new file. It no longer does.
+- Two first starts right after an upgrade could install a half-written guest
+  agent: each now writes its own temporary file.
+- `agent-vm code` exits with 2, as every other command does, on a wrong
+  argument or option.
+
+### Security
+
+- All shares of a process together keep at most 8192 files and folders open,
+  each share still at most 4096: N writable shares allowed N × 4096 file
+  descriptors in the process that, with vz, also runs the VM.
+- A file created over a share with attributes the server cannot read besides
+  its permissions gets 0600, not 0644. sshfs does not send those.
+- A VM whose type is not QEMU or vz (WSL2, HCS, an external driver, set by
+  hand in its config) is not started: its network does not go through the
+  network isolation.
 
 ## 0.3.1
 

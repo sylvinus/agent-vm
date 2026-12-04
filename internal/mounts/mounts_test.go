@@ -2,7 +2,9 @@ package mounts
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,7 +81,7 @@ func TestEntriesBash(t *testing.T) {
 	os.WriteFile(filepath.Join(s.state, "volumes"), []byte(content), 0o644)
 
 	var warn bytes.Buffer
-	got := Entries(filepath.Join(s.state, "volumes"), s.proj, s.home, s.refs(), &warn)
+	got := Entries(filepath.Join(s.state, "volumes"), s.proj, s.home, "/home/me.guest", s.refs(), &warn)
 	var b strings.Builder
 	for _, e := range got {
 		fmt.Fprintf(&b, "%s|%s|%s|%s\n", e.Src, e.Dst, e.Mode, e.Line)
@@ -90,6 +92,114 @@ func TestEntriesBash(t *testing.T) {
 	}
 	if warn.String() != r.Stderr {
 		t.Errorf("warnings:\n%s\nbash:\n%s", warn.String(), r.Stderr)
+	}
+}
+
+// ~ in a destination is the VM's home, never a folder named ~ in the
+// project; without the home, kept as written for the sources, and not
+// mounted.
+func TestEntriesTildeDestination(t *testing.T) {
+	s := newSandbox(t)
+	file := filepath.Join(s.state, "volumes")
+	os.WriteFile(file, []byte(strings.Join([]string{
+		s.root + "/data/a:~/.cache/a:rw",
+		s.root + "/data/b:~",
+		s.root + "/data/file.txt:~/./x/../.f",
+		s.root + "/data/b:~other/b",
+		s.root + "/data/b:~/.cache/a",
+		s.root + "/data/b:/etc",
+		s.root + "/data/a/../b/:~/b",
+	}, "\n")+"\n"), 0o644)
+	got := func(guestHome string) (string, string) {
+		var warn bytes.Buffer
+		var b strings.Builder
+		for _, e := range Entries(file, s.proj, s.home, guestHome, s.refs(), &warn) {
+			fmt.Fprintf(&b, "%s|%s|%s\n", strings.TrimPrefix(e.Src, s.root), e.Dst, e.Mode)
+		}
+		return b.String(), warn.String()
+	}
+	entries, warn := got("/home/me.guest")
+	// The home itself and the system folders, Lima refuses: the VM would not
+	// start. The source as Lima cleans it.
+	if want := "/data/a|/home/me.guest/.cache/a|rw\n/data/file.txt|/home/me.guest/.f|ro\n/data/b|/home/me.guest/b|ro\n"; entries != want {
+		t.Errorf("entries:\n%s\nwant:\n%s", entries, want)
+	}
+	for _, w := range []string{
+		"'" + s.root + "/data/b:~other/b' (from ~/.agent-vm/volumes) has a destination starting with ~ but not ~/",
+		"would be mounted at /home/me.guest/.cache/a, as an entry before it",
+		"would be mounted at /home/me.guest, a system folder or the VM's home",
+		"would be mounted at /etc, a system folder or the VM's home",
+	} {
+		if !strings.Contains(warn, w) {
+			t.Errorf("warnings %q lack %q", warn, w)
+		}
+	}
+	entries, _ = got("")
+	if want := "/data/a|~/.cache/a|rw\n/data/b|~|ro\n/data/file.txt|~/./x/../.f|ro\n/data/b|~/b|ro\n"; entries != want {
+		t.Errorf("home not known:\n%s\nwant:\n%s", entries, want)
+	}
+	var warn2 bytes.Buffer
+	ms, files := Build(Shares{VM: "v", Dir: s.proj, Writable: true, Entries: Entries(file, s.proj, s.home, "", s.refs(), io.Discard), StateDir: s.state, Warn: &warn2})
+	if len(ms) != 1 || len(files) != 0 || !strings.Contains(warn2.String(), "the VM's home is not known, skipping") {
+		t.Errorf("home not known, built %+v %+v, %q", ms, files, warn2.String())
+	}
+	ms, files = Build(Shares{VM: "v", Dir: s.proj, Writable: true, Entries: Entries(file, s.proj, s.home, "/home/me.guest", s.refs(), io.Discard), StateDir: s.state, Warn: io.Discard})
+	if len(ms) != 4 || ms[1].MountPoint != "/home/me.guest/.cache/a" || !ms[1].Writable || ms[3].Location != s.root+"/data/b" || ms[3].MountPoint != "/home/me.guest/b" || len(files) != 1 || files[0].BindDst != "/home/me.guest/.f" {
+		t.Errorf("built %+v %+v", ms, files)
+	}
+	if _, err := os.Lstat(s.proj + "/~"); err == nil {
+		t.Error("a folder named ~ in the project")
+	}
+}
+
+// A single file taken out of the volumes: Build changes no staging folder,
+// which a running VM reads; once it stops, StageFiles puts the next file in
+// the folder of its index and CleanStaging takes the old one out, and drops
+// the folders no file uses.
+func TestBuildRestagedFolderHoldsOneFile(t *testing.T) {
+	s := newSandbox(t)
+	os.WriteFile(s.root+"/data/other.txt", []byte("y"), 0o644)
+	file := filepath.Join(s.state, "volumes")
+	build := func(lines ...string) []FileMount {
+		os.WriteFile(file, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+		_, files := Build(Shares{VM: "v", Dir: s.proj, Writable: true, Entries: Entries(file, s.proj, s.home, "/home/me.guest", s.refs(), io.Discard), StateDir: s.state, Warn: io.Discard})
+		return files
+	}
+	if err := StageFiles(build(s.root+"/data/file.txt:/etc/a", s.root+"/data/other.txt:/etc/b"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	files := build(s.root + "/data/other.txt:/etc/b")
+	if len(files) != 1 {
+		t.Fatalf("files: %+v", files)
+	}
+	ls := func(d string) string {
+		des, _ := os.ReadDir(d)
+		var names []string
+		for _, e := range des {
+			names = append(names, e.Name())
+		}
+		return strings.Join(names, ",")
+	}
+	staging := filepath.Dir(files[0].Staging)
+	if got := ls(staging); got != "file.txt" {
+		t.Errorf("Build, for a running VM: %q", got)
+	}
+	if err := errors.Join(StageFiles(files, io.Discard), CleanStaging(s.state, "v", files)); err != nil {
+		t.Fatal(err)
+	}
+	if got := ls(staging); got != "other.txt" {
+		t.Errorf("cleaned: %q", got)
+	}
+	if got := ls(filepath.Dir(staging)); got != "0" {
+		t.Errorf("folders left: %q", got)
+	}
+	// Nothing staged yet is no error; a folder that cannot be read is one.
+	if err := CleanStaging(s.state, "none", nil); err != nil {
+		t.Errorf("nothing staged: %v", err)
+	}
+	os.WriteFile(filepath.Join(s.state, "file-mounts", "bad"), nil, 0o644)
+	if err := CleanStaging(s.state, "bad", nil); err == nil {
+		t.Error("an unreadable staging folder said nothing")
 	}
 }
 

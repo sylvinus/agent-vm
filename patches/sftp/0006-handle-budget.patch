@@ -1,0 +1,203 @@
+diff --git a/request-server.go b/request-server.go
+index 23054c5..61fab26 100644
+--- a/request-server.go
++++ b/request-server.go
+@@ -10,6 +10,7 @@ import (
+ 	rdebug "runtime/debug"
+ 	"strconv"
+ 	"sync"
++	"sync/atomic"
+ )
+ 
+ const defaultMaxTxPacket uint32 = 1 << 15
+@@ -32,6 +33,7 @@ type RequestServer struct {
+ 	startDirectory string
+ 	maxTxPacket    uint32
+ 	maxHandles     int
++	budget         *HandleBudget
+ 
+ 	mu           sync.RWMutex
+ 	handleCount  int
+@@ -85,6 +87,50 @@ func WithRSMaxHandles(n int) RequestServerOption {
+ 	}
+ }
+ 
++// HandleBudget bounds the handles open in all the RequestServers given it with
++// WithRSHandleBudget: a process serving many clients keeps its file descriptors
++// within one limit, where WithRSMaxHandles bounds each server on its own.
++type HandleBudget struct {
++	max int64
++	n   atomic.Int64
++}
++
++// NewHandleBudget is a budget of max handles.
++func NewHandleBudget(max int) *HandleBudget {
++	return &HandleBudget{max: int64(max)}
++}
++
++// take reports false, taking nothing, when the budget is spent. The count never
++// goes over max, even for a moment: a take while another one fails still succeeds.
++func (b *HandleBudget) take() bool {
++	if b == nil {
++		return true
++	}
++	for {
++		n := b.n.Load()
++		if n >= b.max {
++			return false
++		}
++		if b.n.CompareAndSwap(n, n+1) {
++			return true
++		}
++	}
++}
++
++func (b *HandleBudget) give() {
++	if b != nil {
++		b.n.Add(-1)
++	}
++}
++
++// WithRSHandleBudget makes OPEN and OPENDIR fail once b's handles are all open,
++// in this server and the others sharing b.
++func WithRSHandleBudget(b *HandleBudget) RequestServerOption {
++	return func(rs *RequestServer) {
++		rs.budget = b
++	}
++}
++
+ // WithRSSequential processes requests one at a time, in the order they are received.
+ //
+ // By default, reads and writes run concurrently with each other and with the other
+@@ -169,6 +215,7 @@ func (rs *RequestServer) closeRequest(handle string) error {
+ 
+ 	if r, ok := rs.openRequests[handle]; ok {
+ 		delete(rs.openRequests, handle)
++		rs.budget.give()
+ 		return r.close()
+ 	}
+ 
+@@ -248,6 +295,7 @@ func (rs *RequestServer) Serve() error {
+ 		req.transferError(err)
+ 
+ 		delete(rs.openRequests, handle)
++		rs.budget.give()
+ 		req.close()
+ 	}
+ 
+@@ -314,29 +362,37 @@ func (rs *RequestServer) handlePacket(ctx context.Context, pkt requestPacket, or
+ 			rpkt = statusFromError(pkt.ID, ErrSSHFxOpUnsupported)
+ 		}
+ 	case *sshFxpOpendirPacket:
+-		if rs.handleLimitReached() {
++		// Every handle in openRequests took one from the budget: closeRequest gives it back.
++		if rs.handleLimitReached() || !rs.budget.take() {
+ 			rpkt = statusFromError(pkt.ID, errTooManyHandles)
+ 			break
+ 		}
+ 		request := requestFromPacket(ctx, pkt, rs.startDirectory)
+ 		handle := rs.nextRequest(request)
++		// An error, or a panic in the handler: the handle goes, its budget back.
++		opened := false
++		defer func() {
++			if !opened {
++				rs.closeRequest(handle)
++			}
++		}()
+ 		rpkt = request.opendir(rs.Handlers, pkt)
+-		if _, ok := rpkt.(*sshFxpHandlePacket); !ok {
+-			// if we return an error we have to remove the handle from the active ones
+-			rs.closeRequest(handle)
+-		}
++		_, opened = rpkt.(*sshFxpHandlePacket)
+ 	case *sshFxpOpenPacket:
+-		if rs.handleLimitReached() {
++		if rs.handleLimitReached() || !rs.budget.take() {
+ 			rpkt = statusFromError(pkt.ID, errTooManyHandles)
+ 			break
+ 		}
+ 		request := requestFromPacket(ctx, pkt, rs.startDirectory)
+ 		handle := rs.nextRequest(request)
++		opened := false
++		defer func() {
++			if !opened {
++				rs.closeRequest(handle)
++			}
++		}()
+ 		rpkt = request.open(rs.Handlers, pkt)
+-		if _, ok := rpkt.(*sshFxpHandlePacket); !ok {
+-			// if we return an error we have to remove the handle from the active ones
+-			rs.closeRequest(handle)
+-		}
++		_, opened = rpkt.(*sshFxpHandlePacket)
+ 	case *sshFxpFstatPacket:
+ 		handle := pkt.getHandle()
+ 		request, ok := rs.getRequest(handle)
+diff --git a/request-server_robust_test.go b/request-server_robust_test.go
+index ab24867..4007a43 100644
+--- a/request-server_robust_test.go
++++ b/request-server_robust_test.go
+@@ -19,14 +19,19 @@ import (
+ )
+ 
+ // osHandlers serves dir with *os.File handles, write-only opens get an O_WRONLY file.
+-// Stat of "/panic" panics, Stat of "/slow" takes 100ms.
++// Stat and OPEN of "/panic" panic, Stat of "/slow" takes 100ms.
+ type osHandlers struct {
+ 	dir string
+ }
+ 
+ func (h *osHandlers) p(r *Request) string { return filepath.Join(h.dir, r.Filepath) }
+ 
+-func (h *osHandlers) Fileread(r *Request) (io.ReaderAt, error) { return os.Open(h.p(r)) }
++func (h *osHandlers) Fileread(r *Request) (io.ReaderAt, error) {
++	if r.Filepath == "/panic" {
++		panic("handler bug")
++	}
++	return os.Open(h.p(r))
++}
+ func (h *osHandlers) Filewrite(r *Request) (io.WriterAt, error) {
+ 	return os.OpenFile(h.p(r), os.O_WRONLY|os.O_CREATE, 0o644)
+ }
+@@ -162,6 +167,41 @@ func TestRequestServerMaxHandles(t *testing.T) {
+ 	c.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
+ }
+ 
++// A budget shared by two servers bounds their handles together, and gets back
++// those of a client that goes away without closing them.
++func TestRequestServerHandleBudget(t *testing.T) {
++	dir := t.TempDir()
++	require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), nil, 0o644))
++	h := &osHandlers{dir: dir}
++	b := NewHandleBudget(2)
++	c1 := newRawClient(t, Handlers{h, h, h, h}, WithRSHandleBudget(b))
++	c2 := newRawClient(t, Handlers{h, h, h, h}, WithRSHandleBudget(b))
++
++	first := c1.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
++	c2.handle(sshFxpOpendir, "/")
++	c1.send(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
++	assert.Equal(t, uint32(sshFxFailure), c1.status(), "OPEN over the shared budget")
++	c2.send(sshFxpOpendir, "/")
++	assert.Equal(t, uint32(sshFxFailure), c2.status(), "OPENDIR over the shared budget")
++	// A failed open gives back what it took.
++	c1.send(sshFxpClose, first)
++	require.Equal(t, uint32(sshFxOk), c1.status())
++	c2.send(sshFxpOpen, "/missing", uint32(sshFxfRead), uint32(0))
++	assert.Equal(t, uint32(sshFxNoSuchFile), c2.status())
++	// A handler that panics on OPEN or OPENDIR takes nothing either.
++	c2.send(sshFxpOpen, "/panic", uint32(sshFxfRead), uint32(0))
++	assert.Equal(t, uint32(sshFxFailure), c2.status())
++	c2.send(sshFxpOpendir, "/panic")
++	assert.Equal(t, uint32(sshFxFailure), c2.status())
++	assert.Equal(t, int64(1), b.n.Load(), "slots taken after the panics")
++	c2.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
++
++	// c2 holds both and goes away: its server closes them.
++	c2.c.Close()
++	require.Eventually(t, func() bool { return b.n.Load() == 0 }, 5*time.Second, 10*time.Millisecond)
++	c1.handle(sshFxpOpen, "/f", uint32(sshFxfRead), uint32(0))
++}
++
+ // A panic in a handler fails its request, the server keeps serving.
+ func TestRequestServerHandlerPanic(t *testing.T) {
+ 	h := &osHandlers{dir: t.TempDir()}

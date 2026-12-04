@@ -309,7 +309,7 @@ export const en = {
       headers: ['File', 'Scope', 'Runs when'],
       rows: [
         ['~/.agent-vm/env', 'All VMs', 'Pushed in on every invocation'],
-        ['~/.agent-vm/volumes', 'All VMs, or the projects an entry names', 'Mounted at VM creation'],
+        ['~/.agent-vm/volumes', 'All VMs, or the projects an entry names', 'Read when a VM starts'],
         ['~/.agent-vm/network', 'All VMs: what they may reach ([Network and ports](#network-and-ports))', 'Read when a VM starts'],
         ['~/.agent-vm/guarded', 'All VMs: files to ask about ([Guarded files](#guarded-files))', 'Read when a VM starts'],
         ['~/.agent-vm/setup.sh', 'Base template', 'Once, during agent-vm setup'],
@@ -320,11 +320,11 @@ export const en = {
     },
     volumesTitle: 'Extra mounts: ~/.agent-vm/volumes',
     volumesBody:
-      'One `source[:destination][:mode][:project]` per line, `~` expanded on the left, `#` for comments. The mode is `ro` (default) or `rw`, and `rw` only works for directories. Without a destination, the path is mounted at the same place in the VM; a relative one is inside the project. The fourth field limits the entry to the projects it matches, `*` matching anything.',
+      'One `source[:destination][:mode][:project]` per line, `~` expanded on the left, `#` for comments. The mode is `ro` (default) or `rw`, and `rw` only works for directories. A destination starting with `~/` is in the VM’s home, a relative one is inside the project; without one, the path is mounted at the same place in the VM. The fourth field limits the entry to the projects it matches, `*` matching anything.',
     volumesCode:
-      '# ~/.agent-vm/volumes\n~/.gitconfig    # same path, read-only\n~/.cache/shared:/home/you.guest/.cache/shared:rw\n\n# only in ~/work/webapp, as its .claude, read-only\n~/.claude-vm/webapp:.claude:ro:~/work/webapp\n\n# every project under ~/work\n~/.cache/pip:/home/you.guest/.cache/pip:rw:~/work/*\n\n# same path, one project only\n~/datasets::ro:~/work/ml',
+      '# ~/.agent-vm/volumes\n~/.gitconfig:~/.gitconfig    # in the VM’s home, read-only\n~/.cache/shared:~/.cache/shared:rw\n\n# only in ~/work/webapp, as its .claude, read-only\n~/.claude-vm/webapp:.claude:ro:~/work/webapp\n\n# every project under ~/work\n~/.cache/pip:~/.cache/pip:rw:~/work/*\n\n# same path, one project only\n~/datasets::ro:~/work/ml',
     volumesNote:
-      'The list lives on your side, not in the project: the agent writes the project, and could otherwise mount any host folder into its VM. A relative destination that leaves the project, through `..` or a symlink, is skipped. Changes apply to new VMs: `--reset` re-applies them.',
+      'The list lives on your side, not in the project: the agent writes the project, and could otherwise mount any host folder into its VM. A relative destination that leaves the project, through `..` or a symlink, is skipped. Changes apply when the VM next starts: a running one keeps its mounts until then, and agent-vm offers to restart it. `agent-vm doctor` lists the entries, those the VM does not have yet, and why a line is skipped.',
     nodeTitle: 'Node.js: node_modules in the VM',
     nodeBody:
       'Hundreds of thousands of files are slow across the share, and native packages differ between macOS and Linux anyway. Mount a folder of the VM’s own disk over `node_modules` from the project’s [runtime script](#customisation-files), which runs on every command:',
@@ -432,11 +432,11 @@ export const en = {
           {
             title: 'Extra mounts, in detail',
             paras: [
-              'A destination is used as written, with no `~`: the VM home is `/home/<you>.guest` (`.linux` before Lima 2.1). A missing source is skipped with a warning.',
+              'The VM’s home, which `~/` stands for in a destination, is `/home/<you>.guest` (`.linux` before Lima 2.1). A source without a destination is mounted at its path on your machine: on macOS, `/Users/<you>/...`, outside that home. A missing source is skipped with a warning.',
               'A single file is hardlinked into `~/.agent-vm/file-mounts/<vm>/` and bind-mounted. Across filesystems it is copied, and host edits wait for the next start.',
             ],
             list: [],
-            code: '# ~/.agent-vm/volumes: your Claude instructions and skills,\n# not the whole ~/.claude, which holds your login on Linux\n~/.claude/CLAUDE.md:/home/you.guest/.claude/CLAUDE.md\n~/.claude/skills:/home/you.guest/.claude/skills',
+            code: '# ~/.agent-vm/volumes: your Claude instructions and skills,\n# not the whole ~/.claude, which holds your login on Linux\n~/.claude/CLAUDE.md:~/.claude/CLAUDE.md\n~/.claude/skills:~/.claude/skills',
           },
           {
             title: 'Setup and runtime scripts',

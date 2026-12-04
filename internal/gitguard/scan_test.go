@@ -101,7 +101,7 @@ func (b *box) compare(name string) []string {
 	b.t.Helper()
 	b.useEnv()
 	refs := mounts.Refs(b.home, bashref.Root(), b.state, b.home+"/.lima")
-	shares := Shares(b.proj, mounts.RWDirs(mounts.Entries(b.volumes, b.proj, b.home, refs, io.Discard)))
+	shares := Shares(b.proj, mounts.RWDirs(mounts.Entries(b.volumes, b.proj, b.home, "", refs, io.Discard)))
 	got := Scan(context.Background(), shares, b.home).Lines()
 	r := bashref.Run(b.t, "", b.env(), "_agent_vm_git_scan", b.proj)
 	// 0.2 named the project ".".

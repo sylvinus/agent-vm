@@ -1,0 +1,68 @@
+diff --git a/pkg/reversesshfs/rooted.go b/pkg/reversesshfs/rooted.go
+index 9c2c993..e891a57 100644
+--- a/pkg/reversesshfs/rooted.go
++++ b/pkg/reversesshfs/rooted.go
+@@ -42,6 +42,10 @@ type rootedHandlers struct {
+ // maxHandles bounds the files and directories a client keeps open.
+ const maxHandles = 4096
+ 
++// handleBudget bounds them for every server of this process together: each share has a server
++// of its own, and they all hold file descriptors of one process.
++var handleBudget = sftp.NewHandleBudget(2 * maxHandles)
++
+ func newRootedServer(rwc io.ReadWriteCloser, localPath string, readonly bool, readonlyNames []string) (*sftp.RequestServer, *rootedHandlers, error) {
+ 	root, err := os.OpenRoot(localPath)
+ 	if err != nil {
+@@ -70,7 +74,7 @@ func newRootedServer(rwc io.ReadWriteCloser, localPath string, readonly bool, re
+ 	// and the FSTAT or FSETSTAT sent after it, can run in either order.
+ 	srv := sftp.NewRequestServer(rwc, handlers, sftp.WithStartDirectory(startDirectory(h.rootPath)), sftp.WithRSSequential(),
+ 		// Each handle holds a file descriptor of this process, which may be the one running the VM.
+-		sftp.WithRSMaxHandles(maxHandles),
++		sftp.WithRSMaxHandles(maxHandles), sftp.WithRSHandleBudget(handleBudget),
+ 		// sshfs reads up to 64 KiB (max_read), and takes a shorter answer for the end of the file.
+ 		sftp.WithRSMaxTxPacket(64*1024))
+ 	return srv, h, nil
+@@ -245,11 +249,17 @@ const permMask = 0o777
+ // For Open, pkg/sftp puts the open flags in r.Flags and drops the attribute flags,
+ // so r.AttrFlags and r.Attributes must not be used: SSH_FXF_APPEND reads as permissions.
+ // Permissions alone are the only 4-byte attributes, which is what sshfs always sends.
++// Other attributes cannot be read without their flags: the mode the client asked for is not
++// known, so it is 0600 rather than a default that may be wider. None at all: false, the
++// default, as OpenSSH's sftp-server does.
+ func openMode(r *sftp.Request) (uint32, bool) {
+-	if len(r.Attrs) != 4 {
++	switch len(r.Attrs) {
++	case 0:
+ 		return 0, false
++	case 4:
++		return binary.BigEndian.Uint32(r.Attrs) & permMask, true
+ 	}
+-	return binary.BigEndian.Uint32(r.Attrs) & permMask, true
++	return 0o600, true
+ }
+ 
+ // Filecmd implements sftp.FileCmder.
+diff --git a/pkg/reversesshfs/rooted_test.go b/pkg/reversesshfs/rooted_test.go
+index 2b8a60c..9ff8f54 100644
+--- a/pkg/reversesshfs/rooted_test.go
++++ b/pkg/reversesshfs/rooted_test.go
+@@ -457,6 +457,19 @@ func TestRootedOpenMode(t *testing.T) {
+ 	if fi, err := os.Stat(filepath.Join(root, "src", "run.sh")); err != nil || fi.Mode().Perm() != 0o755 {
+ 		t.Fatalf("%v, %v", fi, err)
+ 	}
++
++	// Attributes besides the permissions, which cannot be read here: owner only.
++	r = sftp.NewRequest("Put", filepath.Join(root, "src", "key"))
++	r.Flags = write | creat
++	r.Attrs = []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0o1, 0o244} // size 0, then 0o644
++	f, err = h.openFile(r)
++	if err != nil {
++		t.Fatal(err)
++	}
++	f.Close()
++	if fi, err := os.Stat(filepath.Join(root, "src", "key")); err != nil || fi.Mode().Perm() != 0o600 {
++		t.Fatalf("other attributes: %v, %v", fi, err)
++	}
+ }
+ 
+ func TestRootedDeniesProtectedWrites(t *testing.T) {

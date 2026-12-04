@@ -13,9 +13,17 @@ import (
 var ErrNetworkOpen = errors.New("agent-vm starts no VM with a network besides its own")
 
 // NetworkConfined fails when cfg gives the guest a network of Lima's `networks`
-// (a shared usernet, a socket, vzNAT, a vmnet one): its traffic does not go
-// through the netstack that the policy is applied to.
+// (a shared usernet, a socket, vzNAT, a vmnet one), or a VM type other than
+// QEMU and vz (WSL2, HCS, an external driver, which have networks of their
+// own): its traffic does not go through the netstack that the policy is
+// applied to.
 func NetworkConfined(cfg *limatype.LimaYAML) error {
+	switch {
+	case cfg.VMType == nil:
+		return fmt.Errorf("%w: its VM type is not known", ErrNetworkOpen)
+	case *cfg.VMType != limatype.QEMU && *cfg.VMType != limatype.VZ:
+		return fmt.Errorf("%w: vmType %q has a network of its own", ErrNetworkOpen, *cfg.VMType)
+	}
 	for i, n := range cfg.Networks {
 		what := "a network"
 		switch {

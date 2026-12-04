@@ -55,6 +55,8 @@ type Instance struct {
 	// for tools that connect to the VM.
 	SSHConfig    string
 	VMType, Arch string
+	// Home is the guest user's home, empty when the config cannot be read.
+	Home string
 	// MountType is the backend's name for how the shares reach the guest,
 	// empty for its default.
 	MountType string

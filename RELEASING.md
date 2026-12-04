@@ -21,6 +21,11 @@ binaries `osslsigncode` (`brew install osslsigncode`).
 
    - Windows binaries, signed: `AGENT_VM_WINDOWS_PFX=<certificate and key, .pfx>` and
      `AGENT_VM_WINDOWS_PFX_PASS=<its password>`. Without, they go out unsigned, with a warning.
+   - Signed checksums: `AGENT_VM_MINISIGN_KEY=<minisign secret key>` publishes
+     `SHA256SUMS.minisig`. The curl installer checks it once `MINISIGN_PUBKEY` in
+     `www/public/install.sh` is the public key (`minisign -G` makes both), wherever
+     minisign is installed; it then refuses a release without a signature, those
+     before it included (`--version`).
    - Homebrew: `AGENT_VM_TAP=<clone of the tap>` updates `Formula/agent-vm.rb` there (each
      platform's url and sha256) and prints the commands to commit it.
    - The Linux `.deb` and `.rpm` (`packaging/nfpm.yaml`) are made with nfpm, built with Go at the

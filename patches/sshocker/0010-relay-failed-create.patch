@@ -1,0 +1,130 @@
+diff --git a/pkg/reversesshfs/rooted.go b/pkg/reversesshfs/rooted.go
+index 84fb0b2..9c2c993 100644
+--- a/pkg/reversesshfs/rooted.go
++++ b/pkg/reversesshfs/rooted.go
+@@ -208,11 +208,12 @@ func (f writableFile) WriteAt(b []byte, off int64) (int, error) {
+ }
+ 
+ func (h *rootedHandlers) openWritable(r *sftp.Request) (writableFile, error) {
++	created := func(err error) error { return err }
+ 	if r.Pflags().Creat {
+-		h.creating(r.Filepath)
++		created = h.creating(r.Filepath)
+ 	}
+ 	f, err := h.openFile(r)
+-	if err != nil {
++	if err := created(err); err != nil {
+ 		return writableFile{}, err
+ 	}
+ 	return writableFile{File: f, appends: r.Pflags().Append}, nil
+@@ -270,8 +271,7 @@ func (h *rootedHandlers) Filecmd(r *sftp.Request) error {
+ 	case "Rename":
+ 		return h.renaming(r, true)
+ 	case "Link":
+-		h.creating(r.Target)
+-		return h.link(r)
++		return h.creating(r.Target)(h.link(r))
+ 	case "Remove", "Rmdir":
+ 		// The guest agent removes a path deleted on the host, so that the guest emits IN_DELETE.
+ 		// The path may have been created again on the host since, so it must not be removed.
+@@ -281,11 +281,9 @@ func (h *rootedHandlers) Filecmd(r *sftp.Request) error {
+ 		h.removing(r.Filepath)
+ 		return h.removalFailed(r.Filepath, h.remove(r))
+ 	case "Mkdir":
+-		h.creating(r.Filepath)
+-		return h.mkdir(r)
++		return h.creating(r.Filepath)(h.mkdir(r))
+ 	case "Symlink":
+-		h.creating(r.Target)
+-		return h.symlink(r)
++		return h.creating(r.Target)(h.symlink(r))
+ 	}
+ 	return sftp.ErrSSHFxOpUnsupported
+ }
+@@ -297,8 +295,8 @@ func (h *rootedHandlers) PosixRename(r *sftp.Request) error {
+ 
+ func (h *rootedHandlers) renaming(r *sftp.Request, noReplace bool) error {
+ 	h.removing(r.Filepath)
+-	h.creating(r.Target)
+-	return h.removalFailed(r.Filepath, h.rename(r, noReplace))
++	created := h.creating(r.Target)
++	return h.removalFailed(r.Filepath, created(h.rename(r, noReplace)))
+ }
+ 
+ // isOpenAt reports whether f is the file at p, a request path, without following a symlink at p.
+diff --git a/pkg/reversesshfs/rooted_relay.go b/pkg/reversesshfs/rooted_relay.go
+index 91cdfe0..a327a79 100644
+--- a/pkg/reversesshfs/rooted_relay.go
++++ b/pkg/reversesshfs/rooted_relay.go
+@@ -147,13 +147,23 @@ func (h *rootedHandlers) removalFailed(p string, err error) error {
+ }
+ 
+ // creating records that the server is about to create p, a request path: a removal of it that follows
+-// is the guest's own, not a relayed one.
+-func (h *rootedHandlers) creating(p string) {
++// is the guest's own, not a relayed one. The returned function takes the creation's error, and returns
++// it: a creation that failed created nothing, so the relayed removal is expected again, or it would
++// remove what the host put at p since.
++func (h *rootedHandlers) creating(p string) func(error) error {
+ 	rel, err := h.rel(p)
+ 	if err != nil {
+-		return
++		return func(err error) error { return err }
+ 	}
+ 	h.mu.Lock()
+-	defer h.mu.Unlock()
+-	h.relay.tokens.remove(rel, h.now())
++	had := h.relay.tokens.remove(rel, h.now())
++	h.mu.Unlock()
++	return func(err error) error {
++		if err != nil && had {
++			h.mu.Lock()
++			h.relay.tokens.add(rel, h.now())
++			h.mu.Unlock()
++		}
++		return err
++	}
+ }
+diff --git a/pkg/reversesshfs/rooted_relay_test.go b/pkg/reversesshfs/rooted_relay_test.go
+index 386da54..23becf3 100644
+--- a/pkg/reversesshfs/rooted_relay_test.go
++++ b/pkg/reversesshfs/rooted_relay_test.go
+@@ -118,6 +118,38 @@ func TestRootedTokenDroppedByCreate(t *testing.T) {
+ 	}
+ }
+ 
++// A creation that fails created nothing: the relayed removal that follows still must not touch
++// what the host put at the path again.
++func TestRootedTokenKeptByFailedCreate(t *testing.T) {
++	c, root, h := setupRootedHandlers(t, false)
++	p := func(s string) string { return filepath.Join(root, s) }
++	for name, create := range map[string]func(string) error{
++		"mkdir":   func(s string) error { return c.Mkdir(s) },
++		"symlink": func(s string) error { return c.Symlink("x", s) },
++		"link":    func(s string) error { return c.Link(p("src/main.go"), s) },
++		"rename":  func(s string) error { return c.Rename(p("src/main.go"), s) },
++		"open":    func(s string) error { _, err := c.OpenFile(s, os.O_WRONLY|os.O_CREATE|os.O_EXCL); return err },
++	} {
++		target := p("again-" + name)
++		// The host deletes it, then creates it again before the guest's relayed removal.
++		if !h.expectRemove(target) {
++			t.Fatal(name, "not expected")
++		}
++		if err := os.WriteFile(target, []byte("host"), 0o644); err != nil {
++			t.Fatal(err)
++		}
++		if err := create(target); err == nil {
++			t.Fatalf("%s: created over the host's file", name)
++		}
++		if err := c.Remove(target); err != nil {
++			t.Fatal(name, err)
++		}
++		if b, err := os.ReadFile(target); err != nil || string(b) != "host" {
++			t.Errorf("%s: the relayed removal removed the host's new file: %q %v", name, b, err)
++		}
++	}
++}
++
+ // A host rm -rf of many files must not stall the server.
+ func TestExpectRemoveMany(t *testing.T) {
+ 	_, root, h := setupRootedHandlers(t, false)

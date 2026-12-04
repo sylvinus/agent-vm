@@ -90,6 +90,8 @@ func TestHelp(t *testing.T) {
 		s = strings.Replace(s, "agent-vm rm agent-vm-old-name-1a2b3c4d     ", "agent-vm rm old-name-1a2b3c4d              ", 1)
 		// code-opencode is new.
 		s = strings.Replace(s, "(or code-opencode, code-codex", "(or code-codex", 1)
+		// ~/ in a volume's destination is new.
+		s = strings.Replace(s, "(ro by default; a destination is in the\n                                    VM's home with ~/, in the project when\n                                    relative;", "(ro by default; a relative destination is\n                                    in the project;", 1)
 		for _, cut := range []string{
 			"AGENT_VM_BIN_DIR). Run it from the clone:\n                     ./agent-vm.sh install\n",
 			"AGENT_VM_BIN_DIR)\n",

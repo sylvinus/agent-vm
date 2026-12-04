@@ -51,10 +51,12 @@ func (s *start) running() bool {
 // read-only names, it is what enforces them; without, the builtin SFTP
 // server still serves the shares alone.
 //
-// Built once per mode and names, so its warnings show once.
-func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount) {
+// Built once per mode and names, so its warnings show once. An error, said,
+// when the VM's home cannot be read: without it, the ~/ entries would be
+// left out.
+func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount, error) {
 	if s.opts.Scratch {
-		return []vm.Mount{}, nil
+		return []vm.Mount{}, nil, nil
 	}
 	n := s.names
 	if !s.protect {
@@ -62,14 +64,24 @@ func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount) {
 	}
 	key := fmt.Sprint(writable, n)
 	if s.built != nil && s.builtKey == key {
-		return s.built, s.builtFiles
+		return s.built, s.builtFiles, nil
+	}
+	// The VM exists by now: cloned before its first shares.
+	inst, err := s.get(s.name)
+	switch {
+	case err != nil:
+		s.warnf("Error: could not read the config of VM '%s' from Lima: %v", s.name, err)
+		return nil, nil, errStop
+	case inst == nil:
+		s.warnf("Error: VM '%s' is not there: its shares cannot be set.", s.name)
+		return nil, nil, errStop
 	}
 	s.built, s.builtFiles = mounts.Build(mounts.Shares{
 		VM: s.name, Dir: s.dir, Writable: writable, Names: n,
-		Entries: s.entries(s.dir, s.io.Stderr), StateDir: string(s.state), Warn: s.io.Stderr,
+		Entries: s.entries(s.dir, inst.Home, s.io.Stderr), StateDir: string(s.state), Warn: s.io.Stderr,
 	})
 	s.builtKey = key
-	return s.built, s.builtFiles
+	return s.built, s.builtFiles, nil
 }
 
 // applyShares gives the stopped VM its shares, and records the single files
@@ -79,7 +91,21 @@ func (s *start) applyShares(writable bool) error {
 	if err != nil {
 		return err
 	}
-	ms, files := s.shares(writable)
+	ms, files, err := s.shares(writable)
+	if err != nil {
+		return err
+	}
+	// Stopped: its single files are staged now, then those it no longer gets
+	// go, only once all are staged. A failure leaves the record of the
+	// previous ones for the next start.
+	err = mounts.StageFiles(files, s.io.Stderr)
+	if err == nil {
+		err = mounts.CleanStaging(string(s.state), s.name, files)
+	}
+	if err != nil {
+		s.warnf("Error: could not stage the single files of ~/.agent-vm/volumes for VM '%s':\n%v", s.name, err)
+		return errStop
+	}
 	mt := vm.ReverseSSHFS
 	if err := b.Edit(s.ctx, s.name, vm.Settings{Mounts: &ms, MountType: &mt}); err != nil {
 		s.warnf("Error: could not set the shares of VM '%s':\n%v", s.name, err)
@@ -289,6 +315,27 @@ func sharesDiffer(inst *vm.Instance, want []vm.Mount) bool {
 		return out
 	}
 	return !reflect.DeepEqual(norm(inst.Mounts), norm(want)) || inst.MountType != vm.ReverseSSHFS
+}
+
+// volumesStale reports whether inst's shares besides the project dir's
+// differ from want in folder, place or mode, or the single files recorded
+// for it from files: what an edit of ~/.agent-vm/volumes changes. sshfs's
+// options, and the project's share, are left out.
+func volumesStale(inst *vm.Instance, want []vm.Mount, files []mounts.FileMount, recorded, dir string) bool {
+	key := func(ms []vm.Mount) []string {
+		var out []string
+		for _, m := range ms {
+			if m.Location != dir {
+				out = append(out, fmt.Sprint(m.Location, "|", m.MountPoint, "|", m.Writable))
+			}
+		}
+		return out
+	}
+	var lines []string
+	for _, f := range files {
+		lines = append(lines, f.Line())
+	}
+	return !slices.Equal(key(inst.Mounts), key(want)) || strings.Join(lines, "\n") != recorded
 }
 
 // allReadOnly reports whether every share of inst is read-only.
@@ -520,11 +567,17 @@ func (s *start) ensureRunningLocked() error {
 		s.warnf("Error: could not query Lima: %v", err)
 		return errStop
 	}
-	want, _ := s.shares(wantWritable)
+	want, files, err := s.shares(wantWritable)
+	if err != nil {
+		return err
+	}
 	wasProtected := len(inst.Mounts) > 0 && unprotected(inst, nil) == ""
 	gitStale := !o.Scratch && wasProtected != s.protect
 	namesStale := s.protect && wasProtected && unprotected(inst, s.names) != ""
-	stale := sharesDiffer(inst, want)
+	// Single files too: one moved keeps its share, only its bind changes.
+	volStale := volumesStale(inst, want, files, s.state.ReadMarker(state.FileMountsOf, s.name), s.dir)
+	stale := sharesDiffer(inst, want) || volStale
+	declined := false
 	if !o.ReadOnly && wasRunning && s.protect && (gitStale || namesStale) {
 		if gitStale {
 			s.warnf("Warning: VM '%s' is running with .git writable, so the agent can still write .git.", s.name)
@@ -539,6 +592,22 @@ func (s *start) ensureRunningLocked() error {
 		} else if !s.confirmUnsafe() {
 			s.warnf("Aborted. 'agent-vm stop', then run again.")
 			return errStop
+		} else {
+			declined = true
+		}
+	}
+	// In the mode asked (afterBoot restarts for another), but not with the
+	// shares asked: ~/.agent-vm/volumes changed while the VM was running. Not
+	// asked again when a restart was just declined.
+	if wasRunning && !o.Scratch && wantWritable != allReadOnly(inst) && volStale {
+		s.warnf("Warning: VM '%s' is running with an older ~/.agent-vm/volumes: the changes apply when it restarts.", s.name)
+		if !declined && s.ui.CanAsk() && s.ui.AskYN("Restart it now to apply them? Sessions using it are cut.", false) {
+			if err := s.stopToChange(); err != nil {
+				return err
+			}
+			wasRunning, stale = false, true
+		} else {
+			s.warnf("Not applied: 'agent-vm stop', then run again.")
 		}
 	}
 	switch {
@@ -857,16 +926,20 @@ func (s *start) bindFiles(isNew bool) {
 		return
 	}
 	fmt.Fprintln(s.io.Stdout, "Mounting individual files...")
-	// The paths as arguments, never in the script.
-	code, err := s.shellRun(nil, "", append([]string{"sudo", "bash", "-c", `
+	// The paths as arguments, never in the script. The mount point as the
+	// user where it can (~/.claude/CLAUDE.md must leave ~/.claude theirs),
+	// with sudo elsewhere.
+	code, err := s.shellRun(nil, "", append([]string{"bash", "-c", `
         set -e
         for entry in "$@"; do
           bind_src="${entry%%|*}"
           bind_dst="${entry#*|}"
           if ! findmnt -no TARGET "$bind_dst" >/dev/null 2>&1; then
-            mkdir -p "$(dirname "$bind_dst")" && touch "$bind_dst"
-            mount --bind "$bind_src" "$bind_dst"
-            mount -o remount,ro,bind "$bind_dst"
+            d="$(dirname "$bind_dst")"
+            mkdir -p "$d" 2>/dev/null || sudo mkdir -p "$d"
+            [ -e "$bind_dst" ] || touch "$bind_dst" 2>/dev/null || sudo touch "$bind_dst"
+            sudo mount --bind "$bind_src" "$bind_dst"
+            sudo mount -o remount,ro,bind "$bind_dst"
           fi
         done
       `, "--"}, entries...)...)

@@ -31,7 +31,7 @@ func TestBuildBash(t *testing.T) {
 			var warn bytes.Buffer
 			mounts, files := Build(Shares{
 				VM: "t-00000000", Dir: gs.proj, Writable: writable, Names: []string{".git", ".hg"},
-				Entries: Entries(filepath.Join(gs.state, "volumes"), gs.proj, gs.home, gs.refs(), &warn), StateDir: gs.state, Warn: &warn,
+				Entries: Entries(filepath.Join(gs.state, "volumes"), gs.proj, gs.home, "/home/me.guest", gs.refs(), &warn), StateDir: gs.state, Warn: &warn,
 			})
 			w := "true"
 			if !writable {
@@ -67,6 +67,13 @@ func TestBuildBash(t *testing.T) {
 			}
 			if strings.ReplaceAll(warn.String(), gs.root, "ROOT") != strings.ReplaceAll(r.Stderr, bs.root, "ROOT") {
 				t.Errorf("warnings: %q, bash %q", warn.String(), r.Stderr)
+			}
+			// Build stages nothing: the VM may run. StageFiles does.
+			if _, err := os.Stat(gs.state + "/file-mounts"); err == nil {
+				t.Error("Build staged a file")
+			}
+			if err := StageFiles(files, &warn); err != nil {
+				t.Fatal(err)
 			}
 			if fi, err := os.Stat(gs.state + "/file-mounts/t-00000000/0/file.txt"); err != nil || !fi.Mode().IsRegular() {
 				t.Error("the file was not staged")

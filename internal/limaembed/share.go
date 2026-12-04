@@ -1,6 +1,7 @@
 package limaembed
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // What Lima finds in <prefix>/share/lima next to limactl: the guest agent and
@@ -73,11 +75,35 @@ func writeIfChanged(dst string, want []byte) error {
 	if have, err := os.ReadFile(dst); err == nil && sha256.Sum256(have) == sha256.Sum256(want) {
 		return nil
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, want, 0o600); err != nil {
+	// A name of its own: two first starts after an upgrade write at once, and
+	// one must not rename the other's half-written file.
+	f, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	_, werr := f.Write(want)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	// Windows refuses to replace a file another run has open, reading it
+	// above: tried again for a while, as Go's own tools do, unless that run
+	// put the same content there.
+	for i := 0; ; i++ {
+		err := os.Rename(f.Name(), dst)
+		if err == nil {
+			return nil
+		}
+		if have, rerr := os.ReadFile(dst); rerr == nil && bytes.Equal(have, want) {
+			os.Remove(f.Name())
+			return nil
+		}
+		if runtime.GOOS != "windows" || i == 100 {
+			os.Remove(f.Name())
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // guestArch is this host's architecture as Lima names guest agents.

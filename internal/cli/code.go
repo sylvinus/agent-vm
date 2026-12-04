@@ -121,7 +121,7 @@ func (e *app) codeCmd(ctx context.Context, opts VMOpts, args []string) int {
 	rest, tty, err := opts.split(args)
 	if err != nil {
 		fmt.Fprintf(e.io.Stderr, "Error: %v\n", err)
-		return 1
+		return exitUsage
 	}
 	if len(rest) > 0 || tty {
 		a := "--tty"
@@ -129,7 +129,7 @@ func (e *app) codeCmd(ctx context.Context, opts VMOpts, args []string) int {
 			a = rest[0]
 		}
 		fmt.Fprintf(e.io.Stderr, "Error: unknown argument for code: %s\nUsage: agent-vm [vm options] code\n", a)
-		return 1
+		return exitUsage
 	}
 	return e.inVM(ctx, opts, (*start).codeSession)
 }
