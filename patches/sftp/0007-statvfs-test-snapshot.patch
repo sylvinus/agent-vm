@@ -1,0 +1,51 @@
+diff --git a/request-server_test.go b/request-server_test.go
+--- a/request-server_test.go
++++ b/request-server_test.go
+@@ -824,25 +824,39 @@ func TestRequestServerListerAtCloser(t *testing.T) {
+ 	assert.True(t, listerAt.isClosed)
+ }
+ 
++type recordingStatVFSHandler struct {
++	FileCmder
++	stats chan StatVFS
++}
++
++func (h *recordingStatVFSHandler) StatVFS(r *Request) (*StatVFS, error) {
++	stat, err := h.FileCmder.(StatVFSFileCmder).StatVFS(r)
++	if err == nil {
++		h.stats <- *stat
++	}
++	return stat, err
++}
++
+ func TestRequestStatVFS(t *testing.T) {
+ 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+ 		t.Skip("StatVFS is implemented on linux and darwin")
+ 	}
+ 
+-	p := clientRequestServerPair(t)
++	handlers := InMemHandler()
++	recorder := &recordingStatVFSHandler{FileCmder: handlers.FileCmd, stats: make(chan StatVFS, 1)}
++	handlers.FileCmd = recorder
++	p := clientRequestServerPairWithHandlers(t, handlers)
+ 	defer p.Close()
+ 
+ 	_, ok := p.cli.HasExtension("statvfs@openssh.com")
+ 	require.True(t, ok, "request server doesn't list statvfs extension")
+ 	vfs, err := p.cli.StatVFS("/")
+ 	require.NoError(t, err)
+-	expected, err := getStatVFSForPath("/")
+-	require.NoError(t, err)
+-	require.NotEqual(t, 0, expected.ID)
+-	// check some stats
+-	require.Equal(t, expected.Bavail, vfs.Bavail)
+-	require.Equal(t, expected.Bfree, vfs.Bfree)
+-	require.Equal(t, expected.Blocks, vfs.Blocks)
++	// Compare with the server's snapshot, not a second stat of a live filesystem.
++	expected := <-recorder.stats
++	require.NotEqual(t, uint32(0), vfs.ID)
++	expected.ID = vfs.ID
++	require.Equal(t, expected, *vfs)
+ 
+ 	checkRequestServerAllocator(t, p)
+ }
